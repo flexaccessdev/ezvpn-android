@@ -11,6 +11,13 @@ and the pure-Kotlin `tunnelcore` module around it.
 Design and the JNI contract are documented in the core repo:
 [`docs/Android-App.md`](https://github.com/flexaccessdev/ezvpn/blob/main/docs/Android-App.md).
 
+## Install
+
+GitHub Releases publish an unsigned APK (`ezvpn-android-<version>-unsigned.apk`),
+which must be signed before Android installs it; or build a signed one with
+`scripts/build-release-apk.sh` ([Release APK](#release-apk)). See
+[the user guide](https://flexaccess.dev/ezvpn/android#install).
+
 ## Layout
 
 | Module | What |
@@ -125,44 +132,22 @@ DNS, the in-place reconnect and the screens. See [docs/e2e.md](docs/e2e.md).
 
 ## Using the app
 
-1. **Auth keys** (key icon): generate a key on the device or paste an
-   `ed25519-sec:…` secret from another device. Put the shown `ed25519-pub:…`
-   line on the server's `authorized_keys` file. Keys are shared by all
-   profiles; deleting one does not affect profiles already saved with it.
-2. **Add a profile** (+): server node id, the auth key, optional custom relay
-   URLs (+ token, and whether they serve QUIC address discovery: turn it off
-   for relays behind a Cloudflare Tunnel or another HTTP-only front), split-tunnel CIDRs (the server gateway is always routed),
-   and optionally DNS servers with match domains.
-3. Toggle the profile to connect. The first connect shows Android's VPN
-   consent dialog. The detail screen shows the applied addresses, routes,
-   bypass set, DNS setup, and a live "Connection path" readout (direct vs
-   relay).
+The user guide — install, auth keys, profiles, split DNS, always-on, and
+reconnects — is on the website:
+[flexaccess.dev/ezvpn/android](https://flexaccess.dev/ezvpn/android).
 
-A lost session (the server restarted, or a heartbeat or idle timeout) is
-reconnected in place on the same interface, shown as *Reconnecting…*; if the
-server comes back with other addresses, the app connects afresh on a new
-interface. While that fresh connect runs (seconds, and only after such a
-server-side change), the routes stay up but the VPN's DNS servers are the
-underlying network's, so the new session can resolve discovery and relay
-names: in that window every app's lookups, match-domain names included, go to
-the network's resolvers, as they would with the VPN off, instead of failing
-against the stopped session. Keeping them in the tunnel would need the core to
-take an explicit underlay resolver for its endpoints and relay probes. Network changes disconnect the tunnel (reconnect on the new
-network), as in the Apple app. A
-profile whose split-tunnel prefix overlaps the Wi-Fi/Ethernet subnet the device
-is on is refused, since routing the local subnet into the tunnel would cut the
-tunnel's own underlay off. For always-on VPN (Settings › Network › VPN › ezvpn),
-the service connects the last-used profile when the system starts it.
+### Split DNS and reconnects (implementation)
 
-### Split DNS
-
-With DNS servers and match domains set, names under the match domains resolve
-through the profile's servers over the tunnel and everything else keeps the
-network's normal resolvers. Android's `VpnService` cannot express that, so the
-app points the VPN's DNS at a proxy address inside the tunnel (`198.18.0.53` /
-`fd7e:7a00:d45::53`) and the Rust core forwards each query to the right
-resolver (Tailscale's MagicDNS approach). With servers but no match domains,
-the servers answer every name, as on any VPN app.
+Android's `VpnService` has no per-domain DNS, so the app points the VPN's DNS
+at a proxy address inside the tunnel (`198.18.0.53` / `fd7e:7a00:d45::53`,
+`DnsProxy.ADDRESS4/6`) and the Rust core forwards each query to the right
+resolver (Tailscale's MagicDNS approach). A lost session is reconnected in
+place on the same interface; a server that comes back with other addresses
+gets a fresh connect on a new interface. During that fresh connect the routes
+stay up but the VPN's DNS servers are the underlying network's, so the new
+session can resolve discovery and relay names. Keeping those lookups in the
+tunnel would need the core to take an explicit underlay resolver for its
+endpoints and relay probes.
 
 ## Logs
 
