@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -86,6 +87,15 @@ class ScreensE2eTest {
             compose.onAllNodes(hasTestTag("status") and hasText("Disconnected")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("edit").performScrollTo().assertIsEnabled()
+    }
+
+    @Test
+    fun theFooterShowsTheProtocolVersion() {
+        // What the user compares with the server's `ezvpn --version`; the
+        // connect tests prove it matches the e2e servers'.
+        val expected = "ezvpn ${BuildConfig.VERSION_NAME} · core ${BuildConfig.EZVPN_CORE_VERSION} · protocol ${EzvpnNative.protocolVersion()}"
+        compose.onNodeWithTag("version").assertTextEquals(expected)
+        assertTrue(EzvpnNative.protocolVersion() > 0)
     }
 
     @Test

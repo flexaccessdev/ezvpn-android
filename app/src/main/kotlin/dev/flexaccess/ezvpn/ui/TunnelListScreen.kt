@@ -32,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.flexaccess.ezvpn.BuildConfig
+import dev.flexaccess.ezvpn.EzvpnNative
 import dev.flexaccess.ezvpn.R
 import dev.flexaccess.ezvpn.TunnelState
 import dev.flexaccess.ezvpn.TunnelStatus
@@ -64,11 +65,11 @@ fun TunnelListScreen(
         },
         bottomBar = {
             Text(
-                stringResource(R.string.tunnel_list_version, BuildConfig.VERSION_NAME, BuildConfig.EZVPN_CORE_VERSION),
+                stringResource(R.string.tunnel_list_version, BuildConfig.VERSION_NAME, BuildConfig.EZVPN_CORE_VERSION, EzvpnNative.protocolVersion()),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(8.dp).testTag("version"),
             )
         },
     ) { padding ->

@@ -30,6 +30,13 @@ object EzvpnNative {
      */
     @JvmStatic external fun init(context: Context)
 
+    /**
+     * The VPN protocol this library speaks. A client reaches a server only when
+     * it matches the server's `ezvpn --version` ("ezvpn 0.0.77 (protocol 8)"),
+     * whatever the two core releases are; the footer shows it.
+     */
+    @JvmStatic external fun protocolVersion(): Int
+
     /** `{"created":…,"public_key":"ed25519-pub:…","secret_key":"ed25519-sec:…"}`. */
     @JvmStatic external fun generateClientKey(): String
 
