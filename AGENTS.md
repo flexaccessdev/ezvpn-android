@@ -10,3 +10,4 @@
 - the in-tunnel split-DNS forwarder is an Android-only workaround for the platform having no per-domain VPN DNS; the proxy addresses are `DnsProxy.ADDRESS4/6` in tunnelcore and must match what the core intercepts (they are passed in the config JSON, so changing them here is enough).
 - after changes run `./gradlew :tunnelcore:test :app:testDebugUnitTest assembleDebug` (JDK 17).
 - give new controls a `Modifier.testTag`.
+- user guides live on the website, not in this repo: https://flexaccess.dev/ezvpn/android (source: `../flexaccess.dev/src/guides/ezvpn/android.tsx`; the README's "Using the app" links to it). After a user-facing change (UI labels, settings, behavior), check whether that guide needs updating. Development docs (building, release APKs, e2e, the emulator, FFI work) stay here in README.md and docs/.
