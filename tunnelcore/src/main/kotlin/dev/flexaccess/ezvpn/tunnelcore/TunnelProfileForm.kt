@@ -14,6 +14,7 @@ data class TunnelProfileForm(
     val authKeyId: String = "",
     val relayUrls: String = "",
     val relayAuthToken: String = "",
+    val relayQuicAddrDiscovery: Boolean = true,
     val routes: String = "",
     val routes6: String = "",
     val dnsServers: String = "",
@@ -53,6 +54,11 @@ data class TunnelProfileForm(
         if (relayToken.isNotEmpty() && relayUrlList.isEmpty()) {
             throw TunnelProfileFormException.RelayTokenWithoutRelays
         }
+        // Likewise for QUIC address discovery: the default relays serve it, and
+        // the core refuses the setting without custom relays.
+        if (!relayQuicAddrDiscovery && relayUrlList.isEmpty()) {
+            throw TunnelProfileFormException.QuicAddrDiscoveryOffWithoutRelays
+        }
 
         return TunnelProfileSubmission(
             profile = TunnelProfile(
@@ -61,6 +67,7 @@ data class TunnelProfileForm(
                 serverNodeId = serverNodeId.trim(),
                 authKeyId = authKeyId.trim(),
                 relayUrls = relayUrlList,
+                relayQuicAddrDiscovery = relayQuicAddrDiscovery,
                 routes = routeList,
                 routes6 = route6List,
                 dnsServers = dnsServerList,
@@ -79,6 +86,7 @@ data class TunnelProfileForm(
             authKeyId = profile.authKeyId,
             relayUrls = profile.relayUrls.joinToString(", "),
             relayAuthToken = relayAuthToken,
+            relayQuicAddrDiscovery = profile.relayQuicAddrDiscovery,
             routes = profile.routes.joinToString(", "),
             routes6 = profile.routes6.joinToString(", "),
             dnsServers = profile.dnsServers.joinToString(", "),
@@ -105,4 +113,6 @@ sealed class TunnelProfileFormException(message: String) : Exception(message) {
     class InvalidRoute(message: String) : TunnelProfileFormException(message)
     object RelayTokenWithoutRelays :
         TunnelProfileFormException("A relay token requires at least one relay URL.")
+    object QuicAddrDiscoveryOffWithoutRelays :
+        TunnelProfileFormException("QUIC address discovery can only be turned off with at least one relay URL.")
 }

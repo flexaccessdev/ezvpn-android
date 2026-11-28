@@ -2,6 +2,7 @@ package dev.flexaccess.ezvpn.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -23,10 +25,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -117,7 +123,7 @@ fun TunnelEditScreen(
             TopAppBar(
                 title = { Text(if (isAdd) "New profile" else "Edit profile") },
                 navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.Default.Close, contentDescription = "Cancel") } },
-                actions = { TextButton(onClick = { save() }, enabled = form.hasRequiredFields) { Text("Save") } },
+                actions = { TextButton(onClick = { save() }, enabled = form.hasRequiredFields, modifier = Modifier.testTag("save")) { Text("Save") } },
             )
         },
     ) { padding ->
@@ -130,10 +136,10 @@ fun TunnelEditScreen(
                 .padding(ScreenPadding),
         ) {
             SectionTitle("Profile")
-            Field("Name", form.name, { form = form.copy(name = it) }, capitalize = true)
+            Field("Name", form.name, { form = form.copy(name = it) }, tag = "name", capitalize = true)
 
             SectionTitle("Server")
-            Field("Server node id", form.serverNodeId, { form = form.copy(serverNodeId = it) }, monospace = true)
+            Field("Server node id", form.serverNodeId, { form = form.copy(serverNodeId = it) }, tag = "serverNodeId", monospace = true)
             KeyPicker(keys, selectedKey, onPick = { form = form.copy(authKeyId = it.id) })
             selectedKey?.let {
                 Footnote("Public key (put this on the server):")
@@ -141,24 +147,52 @@ fun TunnelEditScreen(
             }
             missingKeyNotice?.let { Footnote(it, color = MaterialTheme.colorScheme.tertiary) }
             TextButton(onClick = onManageKeys) { Text("Manage keys…") }
-            Field("Relay URLs", form.relayUrls, { form = form.copy(relayUrls = it) }, hint = "comma-separated, optional", monospace = true)
+            Field("Relay URLs", form.relayUrls, { form = form.copy(relayUrls = it) }, tag = "relayUrls", hint = "comma-separated, optional", monospace = true)
             Field(
                 "Relay token",
                 form.relayAuthToken,
                 { form = form.copy(relayAuthToken = it) },
+                tag = "relayAuthToken",
                 hint = "optional, custom relays only",
                 secret = true,
                 enabled = form.relayUrls.isNotBlank() || form.relayAuthToken.isNotEmpty(),
             )
+            // Like the token, a custom-relay setting: it stays enabled while it
+            // holds the non-default value with no relay URLs, so it can be reset
+            // rather than stuck behind a control that would fail validation.
+            // The whole row toggles, so TalkBack names the switch by its label.
+            val quicEnabled = form.relayUrls.isNotBlank() || !form.relayQuicAddrDiscovery
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = form.relayQuicAddrDiscovery,
+                        enabled = quicEnabled,
+                        role = Role.Switch,
+                        onValueChange = { form = form.copy(relayQuicAddrDiscovery = it) },
+                    )
+                    .padding(vertical = 4.dp)
+                    .testTag("relayQuicAddrDiscovery"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("QUIC address discovery", modifier = Modifier.weight(1f))
+                Switch(checked = form.relayQuicAddrDiscovery, onCheckedChange = null, enabled = quicEnabled)
+            }
+            Footnote(
+                "Leave the relay URLs blank to use iroh's default relays. Otherwise list every relay the server " +
+                    "is configured with. Turn QUIC address discovery off when the relays are behind a Cloudflare " +
+                    "Tunnel or another HTTP-only front, which cannot serve it and otherwise delay each connect by " +
+                    "up to 3 s. It applies to all the relays or none.",
+            )
 
             SectionTitle("Split tunnel")
-            Field("IPv4 routes", form.routes, { form = form.copy(routes = it) }, hint = "comma-separated CIDRs, optional", monospace = true)
-            Field("IPv6 routes", form.routes6, { form = form.copy(routes6 = it) }, hint = "comma-separated CIDRs, optional", monospace = true)
+            Field("IPv4 routes", form.routes, { form = form.copy(routes = it) }, tag = "routes", hint = "comma-separated CIDRs, optional", monospace = true)
+            Field("IPv6 routes", form.routes6, { form = form.copy(routes6 = it) }, tag = "routes6", hint = "comma-separated CIDRs, optional", monospace = true)
             Footnote("The server gateway is always routed automatically; add CIDRs here to route more.")
 
             SectionTitle("Split DNS (conditional forwarding)")
-            Field("DNS servers", form.dnsServers, { form = form.copy(dnsServers = it) }, hint = "comma-separated IPs, optional", monospace = true)
-            Field("Match domains", form.dnsMatchDomains, { form = form.copy(dnsMatchDomains = it) }, hint = "comma-separated, optional", monospace = true)
+            Field("DNS servers", form.dnsServers, { form = form.copy(dnsServers = it) }, tag = "dnsServers", hint = "comma-separated IPs, optional", monospace = true)
+            Field("Match domains", form.dnsMatchDomains, { form = form.copy(dnsMatchDomains = it) }, tag = "dnsMatchDomains", hint = "comma-separated, optional", monospace = true)
             Footnote(
                 "Names under the match domains resolve via these DNS servers through the tunnel; " +
                     "everything else keeps the network's normal DNS. Android has no split DNS of its own, so " +
@@ -168,7 +202,7 @@ fun TunnelEditScreen(
 
             error?.let {
                 Spacer(Modifier.height(12.dp))
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("formError"))
             }
             Spacer(Modifier.height(32.dp))
         }
@@ -180,6 +214,7 @@ private fun Field(
     label: String,
     value: String,
     onChange: (String) -> Unit,
+    tag: String,
     hint: String? = null,
     monospace: Boolean = false,
     secret: Boolean = false,
@@ -200,7 +235,7 @@ private fun Field(
             autoCorrectEnabled = false,
         ),
         textStyle = if (monospace) MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyLarge,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag(tag),
     )
 }
 
@@ -208,7 +243,7 @@ private fun Field(
 private fun KeyPicker(keys: List<AuthKeyStore.Key>, selected: AuthKeyStore.Key?, onPick: (AuthKeyStore.Key) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth(), enabled = keys.isNotEmpty()) {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().testTag("authKeyPicker"), enabled = keys.isNotEmpty()) {
             Text(
                 selected?.let { "Auth key: ${it.name}" } ?: if (keys.isEmpty()) "No auth keys yet" else "Choose an auth key…",
                 modifier = Modifier.weight(1f),
@@ -217,7 +252,11 @@ private fun KeyPicker(keys: List<AuthKeyStore.Key>, selected: AuthKeyStore.Key?,
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             keys.forEach { key ->
-                DropdownMenuItem(text = { Text(key.name) }, onClick = { open = false; onPick(key) })
+                DropdownMenuItem(
+                    text = { Text(key.name) },
+                    onClick = { open = false; onPick(key) },
+                    modifier = Modifier.testTag("authKey:${key.name}"),
+                )
             }
         }
     }
@@ -229,7 +268,12 @@ private fun KeyPicker(keys: List<AuthKeyStore.Key>, selected: AuthKeyStore.Key?,
  * saved-state Bundle; the editor re-reads it from the secret store instead.
  */
 private val FormSaver = androidx.compose.runtime.saveable.listSaver<TunnelProfileForm, String>(
-    save = { listOf(it.name, it.serverNodeId, it.authKeyId, it.relayUrls, it.routes, it.routes6, it.dnsServers, it.dnsMatchDomains) },
+    save = {
+        listOf(
+            it.name, it.serverNodeId, it.authKeyId, it.relayUrls, it.routes, it.routes6, it.dnsServers,
+            it.dnsMatchDomains, it.relayQuicAddrDiscovery.toString(),
+        )
+    },
     restore = {
         TunnelProfileForm(
             name = it[0],
@@ -240,6 +284,7 @@ private val FormSaver = androidx.compose.runtime.saveable.listSaver<TunnelProfil
             routes6 = it[5],
             dnsServers = it[6],
             dnsMatchDomains = it[7],
+            relayQuicAddrDiscovery = it[8].toBoolean(),
         )
     },
 )

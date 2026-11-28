@@ -41,6 +41,17 @@ class TunnelProfileFormTest {
     }
 
     @Test
+    fun quicAddrDiscoveryOffNeedsRelays() {
+        assertThrows(TunnelProfileFormException.QuicAddrDiscoveryOffWithoutRelays::class.java) {
+            valid.copy(relayUrls = "", relayAuthToken = "", relayQuicAddrDiscovery = false).makeSubmission(id)
+        }
+        assertEquals(false, valid.copy(relayQuicAddrDiscovery = false).makeSubmission(id).profile.relayQuicAddrDiscovery)
+        val saved = valid.copy(relayQuicAddrDiscovery = false).makeSubmission(id).profile
+        assertEquals(false, TunnelProfile.fromJson(saved.toJson())?.relayQuicAddrDiscovery)
+        assertEquals(false, TunnelProfileForm.from(saved).relayQuicAddrDiscovery)
+    }
+
+    @Test
     fun tokenNeedsRelays() {
         assertThrows(TunnelProfileFormException.RelayTokenWithoutRelays::class.java) {
             valid.copy(relayUrls = "").makeSubmission(id)

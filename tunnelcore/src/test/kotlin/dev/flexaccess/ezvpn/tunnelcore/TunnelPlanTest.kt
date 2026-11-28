@@ -43,6 +43,28 @@ class TunnelPlanTest {
     }
 
     @Test
+    fun quicAddrDiscoveryOnlyWithCustomRelays() {
+        // The core refuses the setting with the default relays, whichever value it has.
+        assertEquals(true, JSONObject(TunnelConfigJson.build(profile, "s", null)).getBoolean("relay_quic_addr_discovery"))
+        val off = profile.copy(relayQuicAddrDiscovery = false)
+        assertEquals(false, JSONObject(TunnelConfigJson.build(off, "s", null)).getBoolean("relay_quic_addr_discovery"))
+        val noRelays = off.copy(relayUrls = emptyList())
+        assertTrue(!JSONObject(TunnelConfigJson.build(noRelays, "s", null)).has("relay_quic_addr_discovery"))
+    }
+
+    @Test
+    fun decodesRunStates() {
+        assertEquals(RunState.Up, RunState.parse("""{"state":"up","message":null}"""))
+        assertEquals(RunState.Reconnecting("lost"), RunState.parse("""{"state":"reconnecting","message":"lost"}"""))
+        assertEquals(RunState.Ended(null), RunState.parse("""{"state":"ended","message":null}"""))
+        assertEquals(RunState.Ended("auth"), RunState.parse("""{"state":"ended","message":"auth"}"""))
+        assertEquals(RunState.Reconfigure("ip"), RunState.parse("""{"state":"reconfigure","message":"ip"}"""))
+        // Anything unreadable ends the session rather than leaving it hanging.
+        assertTrue(RunState.parse("nope") is RunState.Ended)
+        assertTrue(RunState.parse("""{"state":"later"}""") is RunState.Ended)
+    }
+
+    @Test
     fun parsesDualStackReply() {
         val net = NetworkConfig.parse(dualStack)!!
         assertEquals("10.124.0.2", net.assignedIp)

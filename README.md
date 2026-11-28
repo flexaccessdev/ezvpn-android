@@ -24,14 +24,14 @@ Design and the JNI contract are documented in the core repo:
   brings Gradle itself; AGP 9 with built-in Kotlin).
 - An Android 10+ (`minSdk` 29) 64-bit device: arm64-v8a or x86_64 (32-bit is
   not supported, per
-  [Play's 64-bit requirement](https://developer.android.com/google/play/requirements/64-bit)). Development is done against an
-  adb-connected device — a phone, or an Android VM/emulator bridged onto
-  the LAN like a phone (`adb connect <host>`) — since a `VpnService` cannot be
-  exercised on the JVM. The Android Studio emulator is NATed twice by default
-  and only ever gets relay paths; see [Emulator networking](#emulator-networking-bridged-wi-fi-for-direct-paths)
-  for the flags that put it on the LAN.
+  [Play's 64-bit requirement](https://developer.android.com/google/play/requirements/64-bit)).
+  Development is done against an adb-connected device, since a `VpnService`
+  cannot be exercised on the JVM: the arm64 Android Studio emulator (see
+  [The emulator](#the-emulator)) or a phone.
 - For FFI work: the sibling `../ezvpn` checkout, the Android NDK and
-  `cargo-ndk` (see that repo's `build-android.sh`).
+  `cargo-ndk` (see that repo's `build-android.sh`), and for arm64-v8a an arm64
+  build host (`macvm`): each ABI's `libezvpn.so` is built on a host with that
+  CPU.
 
 `local.properties` (git-ignored) points Gradle at the SDK:
 `sdk.dir=/path/to/Android/Sdk`.
@@ -52,8 +52,11 @@ ANDROID_SERIAL=<serial> ./gradlew :app:installDebug   # debug install on that de
 Pin a newer core release with `scripts/bump-jnilibs.sh <tag>` (rewrites the
 tag, the sha256, and the app version in `gradle.properties`).
 
-CI (`.github/workflows/ci.yml`) runs the tests and uploads the debug APK of
-every push/PR as the `app-debug` workflow artifact.
+CI (`.github/workflows/ci.yml`) checks the core pin, runs the tests, builds
+the instrumented-test APK, and uploads the debug APK of every push/PR as the
+`app-debug` workflow artifact. The manual release workflow
+(`.github/workflows/release.yml`) tags `v<ezvpn.versionName>` and publishes the
+unsigned release APK (a prerelease when run from a branch other than `main`).
 
 ### Release APK
 
@@ -98,16 +101,31 @@ it in the sibling checkout and set `EZVPN_LOCAL_JNILIBS=1` (only the exact
 value `1` opts in; anything else uses the release):
 
 ```bash
-(cd ../ezvpn && ABIS="arm64-v8a" ./build-android.sh release)
+# x86_64, on an x86_64 host:
+(cd ../ezvpn && ./build-android.sh release)
+# arm64-v8a, built on macvm's copy of ../ezvpn and fetched back:
+(cd ../ezvpn && ci/unix/remote.sh -H macvm run ./build-android.sh release &&
+  ci/unix/remote.sh -H macvm fetch dist/android/jniLibs/arm64-v8a dist/android/jniLibs/arm64-v8a)
 EZVPN_LOCAL_JNILIBS=1 ANDROID_SERIAL=<serial> ./gradlew :app:installDebug
 ```
 
-`scripts/run-device.sh` does all of it — builds the core for the device's ABI,
-installs the debug APK, launches the app, and tails `logcat` for the `ezvpn`
-tag (`--pinned` skips the local core and uses the release, `--no-core` skips
-rebuilding it). It targets `ADB_SERIAL`, else `EMULATOR_SERIAL` (a convenient
-shell default for a development emulator/VM), else the single attached device;
-a `host:port` serial is (re)connected first.
+`scripts/run-device.sh` does all of it — builds the core for the device's ABI
+(on the host `CORE_BUILD_HOSTS` in `.devtools.conf` names for it), installs
+the debug APK, launches the app, and tails `logcat` for the `ezvpn` tag
+(`--pinned` skips the local core and uses the release, `--no-core` skips
+rebuilding it, `--no-log` skips logcat). It targets `ADB_SERIAL`, else
+`EMULATOR_SERIAL`, else the single attached device:
+
+```bash
+export ANDROID_ADB_SERVER_PORT=15037 ADB_SERIAL=emulator-5554   # the MBP's emulator, through FlexTunnel
+scripts/run-device.sh
+```
+
+### End-to-end tests
+
+`scripts/e2e.sh` runs the instrumented tests (`app/src/androidTest`) on the
+emulator against throwaway ezvpn servers on this machine: the tunnel, split
+DNS, the in-place reconnect and the screens. See [docs/e2e.md](docs/e2e.md).
 
 ## Using the app
 
@@ -116,14 +134,19 @@ a `host:port` serial is (re)connected first.
    line on the server's `authorized_keys` file. Keys are shared by all
    profiles; deleting one does not affect profiles already saved with it.
 2. **Add a profile** (+): server node id, the auth key, optional custom relay
-   URLs (+ token), split-tunnel CIDRs (the server gateway is always routed),
+   URLs (+ token, and whether they serve QUIC address discovery: turn it off
+   for relays behind a Cloudflare Tunnel or another HTTP-only front), split-tunnel CIDRs (the server gateway is always routed),
    and optionally DNS servers with match domains.
 3. Toggle the profile to connect. The first connect shows Android's VPN
    consent dialog. The detail screen shows the applied addresses, routes,
    bypass set, DNS setup, and a live "Connection path" readout (direct vs
    relay).
 
-Network changes disconnect the tunnel (reconnect on the new network). A
+A lost session (the server restarted, or a heartbeat or idle timeout) is
+reconnected in place on the same interface, shown as *Reconnecting…*; if the
+server comes back with other addresses, the app connects afresh on a new
+interface. Network changes disconnect the tunnel (reconnect on the new
+network), as in the Apple app. A
 profile whose split-tunnel prefix overlaps the Wi-Fi/Ethernet subnet the device
 is on is refused, since routing the local subnet into the tunnel would cut the
 tunnel's own underlay off. For always-on VPN (Settings › Network › VPN › ezvpn),
@@ -147,55 +170,19 @@ adb logcat -s ezvpn          # add -s <serial> with several devices attached
 
 Both the Kotlin side and the Rust core log under the `ezvpn` tag.
 
-## Emulator networking: bridged Wi-Fi for direct paths
+## The emulator
 
-Out of the box the Android Studio emulator (36.5+) is relay-only for ezvpn:
-its Wi-Fi goes through the network simulator's own user-mode NAT (`netsim`,
-feature `WiFiPacketStream`), and the host usually NATs once more, so iroh never
-finds a direct path and every "Connection path" readout says relay. Routing,
-bypass and split-DNS logic still work, but latency/path testing does not.
+The development emulator is the arm64 AVD `Pixel_9_API_37` on the MBP, used
+from other machines through the MBP's adb server over FlexTunnel
+(`ANDROID_ADB_SERVER_PORT=15037`, `emulator-5554`); the setup is in
+`../devtools/claude/android.md`. Start it with both `-no-snapshot-load
+-no-snapshot-save` (a stale Quick Boot snapshot fails with a `goldfish_pipe`
+error).
 
-`-vmnet-bridged` on its own does not fix it: it only re-backs the emulated
-*cellular* interface (`eth0`, hard-wired to `10.0.2.x`), because Wi-Fi frames
-never reach the QEMU network device while `WiFiPacketStream` is on. Turn that
-feature off as well and Wi-Fi (`wlan0`) is bridged onto the host's LAN, gets a
-real DHCP lease / SLAAC prefix, and Android makes it the validated default
-network — with a stock Play Store image, no root needed:
-
-```bash
-# macOS, Apple silicon (vmnet bridged mode needs root); en0/en8 = the host's LAN interface
-sudo ~/Library/Android/sdk/emulator/emulator -avd Pixel_9_API_37 -port 5554 -grpc 8554 -gpu host \
-    -no-snapshot-load -no-snapshot-save \
-    -feature -WiFiPacketStream -vmnet-bridged en0
-```
-
-On Linux the equivalent is `-feature -WiFiPacketStream -wifi-tap tap0` with
-`tap0` bridged to the LAN interface (per `emulator -help-all`; not exercised
-here). Verify from the guest:
-
-```bash
-adb shell ip -br addr show wlan0                      # a LAN address, not 10.0.2.x
-adb shell 'dumpsys connectivity | grep "Active default"'   # the WIFI network
-adb shell ping -c 2 <lan-gateway>
-```
-
-then connect a profile and open its "Connection path" readout — it should show
-a direct path. Verified with emulator 37.1.11 and the API 37
-`google_apis_playstore` arm64 image.
-
-Notes:
-
-- Running under `sudo` leaves root-owned files in the AVD directory
-  (`~/.android/avd/<name>.avd`: snapshots, locks, `hardware-qemu.ini`); a later
-  non-sudo start that fails on permissions is that.
-- Always pass both `-no-snapshot-*` flags: a stale Quick Boot snapshot fails to
-  load with a `goldfish_pipe` error.
-- A remote emulator's adb port is loopback-only; forward it
-  (`ssh -f -N -L 15555:127.0.0.1:5555 <host>`, then `adb connect 127.0.0.1:15555`).
-- If `adb root` is needed as well, use a `userdebug` image:
-  `system-images;android-37.0;google_apis;arm64-v8a` or the pure-AOSP
-  `system-images;android-36;default;arm64-v8a` (no API 37 `default` image
-  exists). The `google_apis_playstore` images are `user` builds.
+Its networking is QEMU user-mode, but iroh still gets direct paths from it,
+through the router's public address. It has no multicast, and its direct path
+goes out through the router rather than over the LAN, so LAN paths can only be
+checked on a real phone.
 
 ## Seeing and driving a device from a terminal
 

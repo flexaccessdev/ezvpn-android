@@ -19,14 +19,18 @@ import dev.flexaccess.ezvpn.tunnelcore.DnsProxyRequest
 import dev.flexaccess.ezvpn.tunnelcore.IpLiteral
 import dev.flexaccess.ezvpn.tunnelcore.LocalNetworks
 import dev.flexaccess.ezvpn.tunnelcore.NetworkConfig
+import dev.flexaccess.ezvpn.tunnelcore.RunState
 import dev.flexaccess.ezvpn.tunnelcore.TunnelConfigJson
 import dev.flexaccess.ezvpn.tunnelcore.TunnelPlan
 import dev.flexaccess.ezvpn.tunnelcore.TunnelProfile
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.util.UUID
-import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -37,8 +41,15 @@ import kotlin.concurrent.thread
  * program the interface from the resulting [TunnelPlan], `establish()` it, and
  * hand the fd to the Rust data loop.
  *
+ * The core reconnects a lost session in place on the same interface; the
+ * worker polls [EzvpnNative.state] every second and shows that as
+ * *Reconnecting…*. When the server hands back different network settings
+ * (`reconfigure`) the interface is stale: the service stops the handle and
+ * connects afresh on a new one, as the Apple extension does. An `ended` state
+ * tears the session down.
+ *
  * Everything that touches the session runs on one worker thread, so stop,
- * the connect continuation, the exit callback, and path queries never race
+ * the connect continuation, the state poll, and path queries never race
  * into a double `stop` (which would double-free the handle). The blocking
  * `connect` itself runs on its own thread — parking the worker on it would
  * also park the disconnect the user taps while a connect to an offline server
@@ -55,6 +66,9 @@ class EzvpnVpnService : VpnService() {
         var tun: ParcelFileDescriptor? = null
         var stopRequested = false
         var monitor: NetworkMonitor? = null
+        var poll: ScheduledFuture<*>? = null
+        /** Whether the last poll saw the core reconnecting. */
+        var reconnecting = false
         /** Our copies of the protected fallback-DNS sockets; closed once the core has its dups. */
         var dnsSockets: List<ParcelFileDescriptor> = emptyList()
 
@@ -65,53 +79,61 @@ class EzvpnVpnService : VpnService() {
     }
 
     private lateinit var manager: TunnelsManager
-    private lateinit var worker: ExecutorService
+    private lateinit var worker: ScheduledExecutorService
     private var current: Session? = null
     private val connectivity: ConnectivityManager? by lazy { getSystemService(ConnectivityManager::class.java) }
 
     override fun onCreate() {
         super.onCreate()
         manager = TunnelsManager.get(this)
-        worker = Executors.newSingleThreadExecutor { Thread(it, "ezvpn-vpn") }
-        EzvpnNative.exitListener = EzvpnNative.ExitListener { handle, error ->
-            worker.execute {
-                val s = current ?: return@execute
-                if (s.handle != handle) return@execute
-                teardown(s, error ?: "The tunnel was closed.")
-            }
-        }
+        worker = Executors.newSingleThreadScheduledExecutor { Thread(it, "ezvpn-vpn") }
         instance = this
     }
+
+    /**
+     * Run [block] on the worker. False once the service is destroyed and the
+     * worker shut down: a network callback, the network monitor's settle
+     * timer or a connect can still land after that, and has nothing to do.
+     */
+    private fun post(block: () -> Unit): Boolean = try {
+        worker.execute(block)
+        true
+    } catch (e: RejectedExecutionException) {
+        Log.i(TAG, "service gone, dropped a late task")
+        false
+    }
+
+    /** [post] as an [Executor], for the network monitor. */
+    private val onWorker = Executor { post { it.run() } }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val id = intent?.getStringExtra(EXTRA_PROFILE_ID)?.let { runCatching { UUID.fromString(it) }.getOrNull() }
             ?: manager.profileStore.lastProfileId
         if (intent == null) Log.i(TAG, "started by the system (always-on): profile $id")
-        worker.execute { startTunnel(id) }
+        post { startTunnel(id) }
         return START_NOT_STICKY
     }
 
     /** The user turned the VPN off in Settings, or another VPN app took over. */
     override fun onRevoke() {
-        worker.execute { current?.let { teardown(it, "VPN permission was revoked.") } }
+        post { current?.let { teardown(it, "VPN permission was revoked.") } }
     }
 
     override fun onDestroy() {
         instance = null
-        EzvpnNative.exitListener = null
         worker.execute { current?.let { teardown(it, null) } }
         worker.shutdown()
         super.onDestroy()
     }
 
     fun disconnect() {
-        worker.execute { current?.let { teardown(it, null) } }
+        post { current?.let { teardown(it, null) } }
     }
 
     /** The `connPath` JSON of the running session, or null. Serialized with stop. */
     fun connPathBlocking(): String? = try {
         worker.submit<String?> {
-            current?.takeIf { it.handle != 0L }?.let { EzvpnNative.connPath(it.handle) }
+            current?.takeIf { it.handle != 0L }?.let { runCatching { EzvpnNative.connPath(it.handle) }.getOrNull() }
         }.get(3, TimeUnit.SECONDS)
     } catch (e: Exception) {
         null
@@ -149,8 +171,6 @@ class EzvpnVpnService : VpnService() {
             teardown(session, "The profile has no auth key; edit it and pick one.")
             return
         }
-        val relayToken = runCatching { manager.profileStore.relayAuthToken(id) }.getOrNull()
-
         // Refuse to start when a configured split-tunnel prefix overlaps the
         // network the device is on: routing the local subnet into the tunnel
         // would cut off on-link hosts, including the gateway carrying the
@@ -165,11 +185,22 @@ class EzvpnVpnService : VpnService() {
             teardown(session, it)
             return
         }
+        beginConnect(session, profile, authKey, cm)
+    }
+
+    /**
+     * Build the config and run the blocking connect on its own thread; the
+     * worker continues in [afterConnect]. Also how a `reconfigure` connects
+     * afresh, on the same session.
+     */
+    private fun beginConnect(session: Session, profile: TunnelProfile, authKey: String, cm: ConnectivityManager) {
+        val relayToken = runCatching { manager.profileStore.relayAuthToken(profile.id) }.getOrNull()
 
         // Split DNS (match domains) needs the in-tunnel forwarder: give the core
         // the underlying network's resolvers and sockets that bypass the VPN to
-        // reach them (protect() works before establish()). Read the resolvers
-        // now, while the physical network is still this app's default one.
+        // reach them (protect() works before establish(), and on a socket made
+        // while our interface is up). The resolvers come from the underlying,
+        // non-VPN network.
         val dnsProxy = if (DnsProxy.isEnabled(profile)) {
             session.dnsSockets = listOfNotNull(
                 protectedUdpSocket(OsConstants.AF_INET),
@@ -185,27 +216,29 @@ class EzvpnVpnService : VpnService() {
 
         val configJson = TunnelConfigJson.build(profile, authKey, relayToken, dnsProxy)
         thread(name = "ezvpn-connect") {
-            val out = arrayOfNulls<String>(1)
-            val handle = EzvpnNative.connect(configJson, out)
-            worker.execute { afterConnect(session, profile, handle, out[0] ?: "") }
+            val result = runCatching { EzvpnNative.connect(configJson) }
+            // The service went away meanwhile: nobody else holds this handle.
+            if (!post { afterConnect(session, profile, authKey, result) }) result.onSuccess { EzvpnNative.stop(it) }
         }
     }
 
-    private fun afterConnect(session: Session, profile: TunnelProfile, handle: Long, result: String) {
+    private fun afterConnect(session: Session, profile: TunnelProfile, authKey: String, connected: Result<Long>) {
         // The core dup'ed the fallback sockets it needs during connect.
         session.closeDnsSockets()
+        val handle = connected.getOrElse { e ->
+            if (session.stopRequested || current !== session) return
+            Log.e(TAG, "connect failed: ${e.message}")
+            teardown(session, "Connect failed: ${e.message}")
+            return
+        }
         if (session.stopRequested || current !== session) {
             // Stopped while the handshake was in flight: nothing published this
             // handle, so it is ours to free.
-            if (handle != 0L) EzvpnNative.stop(handle)
-            return
-        }
-        if (handle == 0L) {
-            Log.e(TAG, "connect failed: $result")
-            teardown(session, "Connect failed: $result")
+            EzvpnNative.stop(handle)
             return
         }
         session.handle = handle
+        val result = runCatching { EzvpnNative.networkConfig(handle) }.getOrDefault("")
         Log.i(TAG, "handshake result: $result")
 
         val net = NetworkConfig.parse(result)
@@ -238,6 +271,9 @@ class EzvpnVpnService : VpnService() {
         if (plan.address4 == null) builder.allowFamily(OsConstants.AF_INET)
         if (plan.address6 == null) builder.allowFamily(OsConstants.AF_INET6)
 
+        // On a reconnect afresh the previous interface is still up: the new
+        // one replaces it, and the old fd is closed only after that, so the
+        // routes never fall back to the underlying network in between.
         val tun = try {
             builder.establish()
         } catch (e: Exception) {
@@ -248,11 +284,13 @@ class EzvpnVpnService : VpnService() {
             teardown(session, "VPN permission is missing — connect from the app to grant it.")
             return
         }
+        session.tun?.let { old -> runCatching { old.close() } }
         session.tun = tun
 
-        val rc = EzvpnNative.run(handle, tun.fd)
-        if (rc != 0) {
-            teardown(session, "Couldn't start the tunnel data loop (rc=$rc).")
+        try {
+            EzvpnNative.run(handle, tun.fd)
+        } catch (e: IllegalStateException) {
+            teardown(session, "Couldn't start the tunnel data loop: ${e.message}")
             return
         }
         Log.i(TAG, "tunnel running on fd ${tun.fd}")
@@ -261,19 +299,74 @@ class EzvpnVpnService : VpnService() {
             teardown(session, "The connectivity service is unavailable.")
             return
         }
-        session.monitor = NetworkMonitor(cm, worker) { reason ->
-            val s = current ?: return@NetworkMonitor
-            if (s !== session) return@NetworkMonitor
-            Log.i(TAG, "$reason, disconnecting")
-            teardown(session, "Network changed ($reason), disconnected.")
-        }.also { it.start() }
+        if (session.monitor == null) {
+            session.monitor = NetworkMonitor(cm, onWorker) { reason ->
+                val s = current ?: return@NetworkMonitor
+                if (s !== session) return@NetworkMonitor
+                Log.i(TAG, "$reason, disconnecting")
+                teardown(session, "Network changed ($reason), disconnected.")
+            }.also { it.start() }
+        }
+        session.reconnecting = false
+        session.poll = try {
+            worker.scheduleWithFixedDelay({ poll(session, profile, authKey) }, POLL_MILLIS, POLL_MILLIS, TimeUnit.MILLISECONDS)
+        } catch (e: RejectedExecutionException) {
+            // The service is being destroyed; its queued teardown follows.
+            return
+        }
         manager.onConnected(profile.id, plan.runtimeInfo())
+    }
+
+    /** One look at the run loop's state. Worker thread. */
+    private fun poll(session: Session, profile: TunnelProfile, authKey: String) {
+        if (current !== session || session.handle == 0L) return
+        val state = try {
+            RunState.parse(EzvpnNative.state(session.handle))
+        } catch (e: IllegalStateException) {
+            RunState.Ended(e.message)
+        }
+        when (state) {
+            RunState.Up -> if (session.reconnecting) {
+                session.reconnecting = false
+                Log.i(TAG, "session reconnected")
+                manager.onReconnected()
+            }
+            is RunState.Reconnecting -> {
+                if (!session.reconnecting) Log.i(TAG, "session lost, reconnecting: ${state.reason}")
+                session.reconnecting = true
+                manager.onReconnecting(state.reason)
+            }
+            is RunState.Ended -> teardown(session, state.error ?: "The tunnel was closed.")
+            is RunState.Reconfigure -> reconnectAfresh(session, profile, authKey, state.change)
+        }
+    }
+
+    /**
+     * The server handed back different network settings, so the interface is
+     * stale: stop the handle and connect again, keeping the interface (and so
+     * the routes) up until the new one replaces it.
+     */
+    private fun reconnectAfresh(session: Session, profile: TunnelProfile, authKey: String, change: String) {
+        Log.i(TAG, "server changed network settings, reconnecting afresh: $change")
+        session.poll?.cancel(false)
+        session.poll = null
+        EzvpnNative.stop(session.handle)
+        session.handle = 0L
+        manager.onReconnecting(change)
+        val cm = connectivity
+        if (cm == null) {
+            teardown(session, "The connectivity service is unavailable.")
+            return
+        }
+        beginConnect(session, profile, authKey, cm)
     }
 
     /** Tear the session down (idempotent per session) and report. Worker thread. */
     private fun teardown(session: Session, error: String?) {
         if (current !== session) return
         session.stopRequested = true
+        session.poll?.cancel(false)
+        session.poll = null
         session.monitor?.stop()
         session.monitor = null
         if (session.handle != 0L) {
@@ -359,12 +452,20 @@ class EzvpnVpnService : VpnService() {
      */
     private class NetworkMonitor(
         private val cm: ConnectivityManager,
-        private val worker: ExecutorService,
+        private val worker: Executor,
         private val onChange: (String) -> Unit,
     ) {
         private val baseline = HashMap<Network, String>()
         private var settled = false
         private var stopped = false
+        private val handler = Handler(Looper.getMainLooper())
+        private val settle = Runnable {
+            worker.execute {
+                if (stopped) return@execute
+                settled = true
+                Log.i(TAG, "network baseline: ${baseline.values.sorted().joinToString(",")}")
+            }
+        }
 
         private val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
@@ -404,16 +505,12 @@ class EzvpnVpnService : VpnService() {
                 .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
                 .build()
             cm.registerNetworkCallback(request, callback)
-            Handler(Looper.getMainLooper()).postDelayed({
-                worker.execute {
-                    settled = true
-                    Log.i(TAG, "network baseline: ${baseline.values.sorted().joinToString(",")}")
-                }
-            }, SETTLE_MILLIS)
+            handler.postDelayed(settle, SETTLE_MILLIS)
         }
 
         fun stop() {
             stopped = true
+            handler.removeCallbacks(settle)
             runCatching { cm.unregisterNetworkCallback(callback) }
         }
 
@@ -434,6 +531,7 @@ class EzvpnVpnService : VpnService() {
 
     companion object {
         private const val TAG = "ezvpn"
+        private const val POLL_MILLIS = 1000L
         const val ACTION_CONNECT = "dev.flexaccess.ezvpn.CONNECT"
         const val EXTRA_PROFILE_ID = "profile_id"
 

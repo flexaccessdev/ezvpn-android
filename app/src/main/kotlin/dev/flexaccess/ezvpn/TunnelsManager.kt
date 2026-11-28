@@ -174,9 +174,24 @@ class TunnelsManager(context: Context) {
                 profileId = id,
                 status = TunnelStatus.CONNECTED,
                 runtimeInfo = info,
-                connectedAtMillis = SystemClock.elapsedRealtime(),
+                // A reconnect afresh keeps the session's start time.
+                connectedAtMillis = it.connectedAtMillis.takeIf { _ -> it.status == TunnelStatus.RECONNECTING }
+                    ?: SystemClock.elapsedRealtime(),
+                reconnectReason = null,
                 lastError = null,
             )
+        }
+    }
+
+    internal fun onReconnecting(reason: String) {
+        _state.update {
+            if (it.status.isUp) it.copy(status = TunnelStatus.RECONNECTING, reconnectReason = reason) else it
+        }
+    }
+
+    internal fun onReconnected() {
+        _state.update {
+            if (it.status == TunnelStatus.RECONNECTING) it.copy(status = TunnelStatus.CONNECTED, reconnectReason = null) else it
         }
     }
 

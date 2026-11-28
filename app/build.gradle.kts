@@ -42,13 +42,10 @@ val fetchEzvpnJniLibs by tasks.registering {
                 "scripts/bump-jnilibs.sh <tag> to pin a published ezvpn release, " +
                 "or build ../ezvpn with ./build-android.sh and set EZVPN_LOCAL_JNILIBS=1."
         }
+        // No shortcut on a stamp: Gradle reruns this only when the inputs or the
+        // outputs changed, and a changed output (a deleted .so) must be restored.
         val dir = outDir.get().asFile
         val stamp = dir.resolve("sha256.txt")
-        if (stamp.isFile && stamp.readText().trim() == sha256 &&
-            dir.resolve("jniLibs").isDirectory
-        ) {
-            return@doLast
-        }
         dir.deleteRecursively()
         dir.mkdirs()
         logger.lifecycle("Downloading $url")
@@ -103,6 +100,10 @@ android {
         // Only these ABIs' libezvpn.so from the core zip are packaged, so the
         // APK refuses to install anywhere else.
         ndk { abiFilters.addAll(listOf("arm64-v8a", "x86_64")) }
+
+        // The end-to-end tests (src/androidTest) against real servers; see
+        // docs/e2e.md for the arguments they take.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // Release signing comes from the environment (scripts/build-release-apk.sh
@@ -175,8 +176,17 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.kotlinx.coroutines.android)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    // The e2e tests' Compose rule launches MainActivity; the manifest entry is debug-only.
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
     testImplementation(libs.kotlinx.coroutines.test)
+
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.espresso.core)
 }

@@ -15,7 +15,8 @@ object TunnelConfigJson {
      * The `connect` config document (see ezvpn `ios/ezvpn.h`). routes/routes6
      * are forwarded so the core can compute which server underlay addresses
      * overlap and must be excluded. The relay token is only valid with custom
-     * relays; it is forwarded only then (the core rejects it otherwise).
+     * relays; it is forwarded only then (the core rejects it otherwise), and
+     * so is the QUIC address discovery setting, whichever value it has.
      * `dnsProxy` (the service's fallback resolvers + protected sockets) is
      * emitted as the Android-only `dns_proxy` object when the profile uses
      * split DNS ([DnsProxy.isEnabled]); it is ignored otherwise.
@@ -34,6 +35,9 @@ object TunnelConfigJson {
             put("routes6", JSONArray(profile.routes6))
             if (!relayAuthToken.isNullOrEmpty() && profile.relayUrls.isNotEmpty()) {
                 put("relay_auth_token", relayAuthToken)
+            }
+            if (profile.relayUrls.isNotEmpty()) {
+                put("relay_quic_addr_discovery", profile.relayQuicAddrDiscovery)
             }
             if (dnsProxy != null && DnsProxy.isEnabled(profile)) {
                 put(

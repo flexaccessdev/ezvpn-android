@@ -1,6 +1,7 @@
 package dev.flexaccess.ezvpn.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.flexaccess.ezvpn.TunnelState
 import dev.flexaccess.ezvpn.TunnelStatus
@@ -85,19 +87,22 @@ fun TunnelDetailScreen(
             SectionTitle("Status")
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatusDot(if (waiting) TunnelStatus.CONNECTING.indicatorColor else status.indicatorColor)
-                Text(if (waiting) "Waiting…" else status.displayText)
+                Text(if (waiting) "Waiting…" else status.displayText, modifier = Modifier.testTag("status"))
                 Spacer(Modifier.weight(1f))
-                if (status == TunnelStatus.CONNECTED && state.connectedAtMillis != null) {
+                if (status.isUp && state.connectedAtMillis != null) {
                     ConnectedSince(state.connectedAtMillis)
                 }
             }
+            if (status == TunnelStatus.RECONNECTING) {
+                state.reconnectReason?.let { Footnote(it) }
+            }
             (error ?: lastError)?.let {
-                Footnote(it, color = MaterialTheme.colorScheme.error)
+                Box(Modifier.testTag("lastError")) { Footnote(it, color = MaterialTheme.colorScheme.error) }
             }
 
             // Live routing state reported by the service, so what's on screen
             // is what the interface actually got.
-            if (status == TunnelStatus.CONNECTED && state.runtimeInfo != null) {
+            if (status.isUp && state.runtimeInfo != null) {
                 val info = state.runtimeInfo
                 SectionTitle("Active routes")
                 info.assignedIp?.let { ValueRows("Assigned IPv4", listOf(it)) }
@@ -117,7 +122,9 @@ fun TunnelDetailScreen(
                         "routes so its own transport is never captured.",
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = { showingConnPath = true }) { Text("Connection path…") }
+                OutlinedButton(onClick = { showingConnPath = true }, modifier = Modifier.testTag("connPath")) {
+                    Text("Connection path…")
+                }
             }
 
             Spacer(Modifier.height(24.dp))
@@ -126,18 +133,20 @@ fun TunnelDetailScreen(
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Text(if (waiting) "Reconnecting…" else "Connecting…", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
-                    OutlinedButton(onClick = onDisconnect) { Text("Cancel") }
+                    OutlinedButton(onClick = onDisconnect, modifier = Modifier.testTag("cancel")) { Text("Cancel") }
                 }
                 isActive -> OutlinedButton(
                     onClick = onDisconnect,
                     enabled = status != TunnelStatus.DISCONNECTING,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("disconnect"),
                 ) { Text("Disconnect") }
-                else -> Button(onClick = { onConnect(profile.id) }, modifier = Modifier.fillMaxWidth()) { Text("Connect") }
+                else -> Button(onClick = { onConnect(profile.id) }, modifier = Modifier.fillMaxWidth().testTag("connect")) {
+                    Text("Connect")
+                }
             }
 
             Spacer(Modifier.height(24.dp))
-            OutlinedButton(onClick = onEdit, enabled = !isActive, modifier = Modifier.fillMaxWidth()) { Text("Edit") }
+            OutlinedButton(onClick = onEdit, enabled = !isActive, modifier = Modifier.fillMaxWidth().testTag("edit")) { Text("Edit") }
             Spacer(Modifier.height(8.dp))
             TextButton(onClick = { confirmingDelete = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("Delete profile", color = MaterialTheme.colorScheme.error)

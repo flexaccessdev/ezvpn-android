@@ -26,13 +26,14 @@ val TunnelStatus.displayText: String
         TunnelStatus.DISCONNECTED -> "Disconnected"
         TunnelStatus.CONNECTING -> "Connecting…"
         TunnelStatus.CONNECTED -> "Connected"
+        TunnelStatus.RECONNECTING -> "Reconnecting…"
         TunnelStatus.DISCONNECTING -> "Disconnecting…"
     }
 
 val TunnelStatus.indicatorColor: Color
     get() = when (this) {
         TunnelStatus.CONNECTED -> Color(0xFF2E7D32)
-        TunnelStatus.CONNECTING, TunnelStatus.DISCONNECTING -> Color(0xFFF9A825)
+        TunnelStatus.CONNECTING, TunnelStatus.RECONNECTING, TunnelStatus.DISCONNECTING -> Color(0xFFF9A825)
         TunnelStatus.DISCONNECTED -> Color(0xFF9E9E9E)
     }
 

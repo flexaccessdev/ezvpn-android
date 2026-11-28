@@ -7,10 +7,15 @@ enum class TunnelStatus {
     DISCONNECTED,
     CONNECTING,
     CONNECTED,
+    /** The session was lost; the core is reconnecting it on the same interface. */
+    RECONNECTING,
     DISCONNECTING,
     ;
 
     val isInOperation: Boolean get() = this != DISCONNECTED
+
+    /** The interface is up: connected, or reconnecting with the routes kept. */
+    val isUp: Boolean get() = this == CONNECTED || this == RECONNECTING
 }
 
 /**
@@ -24,6 +29,8 @@ data class TunnelState(
     /** What was actually applied to the interface; set while connected. */
     val runtimeInfo: TunnelRuntimeInfo? = null,
     val connectedAtMillis: Long? = null,
+    /** Why the session is reconnecting; set while [TunnelStatus.RECONNECTING]. */
+    val reconnectReason: String? = null,
     /** Why the last session ended (or failed to start); cleared on the next connect. */
     val lastError: String? = null,
     /** A profile queued to connect once the current session has stopped. */

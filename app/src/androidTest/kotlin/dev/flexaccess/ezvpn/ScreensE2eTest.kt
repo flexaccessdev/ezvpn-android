@@ -1,0 +1,124 @@
+package dev.flexaccess.ezvpn
+
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.espresso.Espresso
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.flexaccess.ezvpn.E2e.HOME_TEXT
+import dev.flexaccess.ezvpn.E2e.SITE
+import dev.flexaccess.ezvpn.E2e.SITE_IP
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** The screens a user goes through: add a profile, connect, look at the session, disconnect. */
+@RunWith(AndroidJUnit4::class)
+class ScreensE2eTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    private lateinit var key: AuthKeyStore.Key
+
+    @Before
+    fun setUp() {
+        E2e.assumeServers()
+        key = E2e.reset()
+    }
+
+    @After
+    fun tearDown() = E2e.disconnectAndWait()
+
+    private fun waitForTag(tag: String, timeoutMs: Long = 10_000) =
+        compose.waitUntil(timeoutMs) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test
+    fun addAProfileConnectAndDisconnect() {
+        compose.onNodeWithTag("addProfile").performClick()
+        waitForTag("name")
+        compose.onNodeWithTag("save").assertIsNotEnabled()
+        compose.onNodeWithTag("name").performTextInput(SITE)
+        compose.onNodeWithTag("serverNodeId").performTextInput(E2e.siteNodeId)
+        compose.onNodeWithTag("authKeyPicker").performClick()
+        compose.onNodeWithTag("authKey:${key.name}").performClick()
+        compose.onNodeWithTag("save").assertIsEnabled().performClick()
+
+        waitForTag("profile:$SITE")
+        val saved = E2e.manager.profiles.value.single()
+        assertEquals(E2e.siteNodeId, saved.serverNodeId)
+        assertEquals(key.id, saved.authKeyId)
+        compose.onNodeWithTag("switch:$SITE").assertIsOff()
+
+        // Connect from the detail screen and watch it come up there.
+        compose.onNodeWithTag("profile:$SITE").performClick()
+        waitForTag("connect")
+        compose.onNodeWithTag("connect").performClick()
+        compose.waitUntil(E2e.CONNECT_TIMEOUT) {
+            compose.onAllNodes(hasTestTag("status") and hasText("Connected")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("$SITE_IP/32").performScrollTo()
+        assertTrue(HOME_TEXT in E2e.getSite(SITE_IP))
+
+        // The connection path sheet lists how the session reaches the server.
+        compose.onNodeWithTag("connPath").performScrollTo().performClick()
+        compose.waitUntil(30_000) { compose.onAllNodes(hasTestTag("path")).fetchSemanticsNodes().isNotEmpty() }
+        // Back goes to the sheet's own window, which has the focus, and closes it.
+        Espresso.pressBack()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("path")).fetchSemanticsNodes().isEmpty() }
+
+        // Editing is off while connected; disconnect turns it back on.
+        compose.onNodeWithTag("edit").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("disconnect").performScrollTo().performClick()
+        compose.waitUntil(30_000) {
+            compose.onAllNodes(hasTestTag("status") and hasText("Disconnected")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("edit").performScrollTo().assertIsEnabled()
+    }
+
+    @Test
+    fun theListSwitchConnects() {
+        E2e.addProfile(SITE, key)
+        waitForTag("switch:$SITE")
+        compose.onNodeWithTag("switch:$SITE").performClick()
+        compose.waitUntil(E2e.CONNECT_TIMEOUT) {
+            compose.onAllNodes(hasTestTag("rowStatus:$SITE") and hasText("Connected"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("switch:$SITE").assertIsOn()
+        assertTrue(HOME_TEXT in E2e.getSite(SITE_IP))
+        compose.onNodeWithTag("switch:$SITE").performClick()
+        compose.waitUntil(30_000) {
+            compose.onAllNodes(hasTestTag("rowStatus:$SITE") and hasText("Disconnected"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun theQuicDiscoverySwitchNeedsCustomRelays() {
+        compose.onNodeWithTag("addProfile").performClick()
+        waitForTag("name")
+        compose.onNodeWithTag("name").performTextInput("quic")
+        compose.onNodeWithTag("serverNodeId").performTextInput(E2e.siteNodeId)
+        compose.onNodeWithTag("authKeyPicker").performClick()
+        compose.onNodeWithTag("authKey:${key.name}").performClick()
+        // Only custom relays take the setting: off until there is a relay URL.
+        compose.onNodeWithTag("relayQuicAddrDiscovery").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("relayUrls").performTextInput("https://relay.example/")
+        compose.onNodeWithTag("relayQuicAddrDiscovery").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithTag("relayQuicAddrDiscovery").assertIsOff()
+        compose.onNodeWithTag("save").performClick()
+        waitForTag("profile:quic")
+        assertEquals(false, E2e.manager.profiles.value.single().relayQuicAddrDiscovery)
+    }
+}
