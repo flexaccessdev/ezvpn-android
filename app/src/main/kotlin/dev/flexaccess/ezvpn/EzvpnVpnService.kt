@@ -346,7 +346,7 @@ class EzvpnVpnService : VpnService() {
             return
         }
         val held = holdInterface(session, profile, cm)
-        if (held.isNullOrEmpty()) {
+        if (held == null) {
             beginConnect(session, profile, authKey, cm)
         } else {
             whenPublished(session, cm, held.toSet(), SystemClock.elapsedRealtime()) {
