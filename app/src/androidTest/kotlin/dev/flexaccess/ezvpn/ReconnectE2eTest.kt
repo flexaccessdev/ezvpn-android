@@ -102,6 +102,41 @@ class ReconnectE2eTest {
         assertTrue(HOME_TEXT in E2e.getSite(SITE_IP))
     }
 
+    /**
+     * Connecting afresh with split DNS on: the stale interface's resolver is
+     * the stopped session's forwarder, so the service holds the routes on an
+     * interface with the underlying network's resolvers while the new session
+     * finds the server, there and back again.
+     */
+    @Test
+    fun splitDnsWorksAfterReconnectingAfresh() {
+        val key = E2e.reset()
+        val profile = E2e.addProfile(SITE, key, dnsServers = listOf(SITE_IP), dnsMatchDomains = listOf(DNS_ZONE))
+        E2e.connectAndWait(profile.id)
+        E2e.retry(30_000) { InetAddress.getByName("first.$DNS_ZONE") }
+        try {
+            E2e.control("POST", "/$SITE/renumber")
+            E2e.waitFor(RECONNECT_TIMEOUT, "a session on the new network") {
+                E2e.manager.state.value.takeIf {
+                    it.status == TunnelStatus.CONNECTED && it.runtimeInfo?.assignedIp?.startsWith(ALT_SUBNET) == true
+                }
+            }
+            E2e.getSite(ALT_IP)
+        } finally {
+            val host = if (E2e.manager.state.value.runtimeInfo?.assignedIp?.startsWith(ALT_SUBNET) == true) ALT_IP else SITE_IP
+            runCatching { E2e.control("POST", "/$SITE/reset", host) }
+        }
+        E2e.waitFor(RECONNECT_TIMEOUT, "a session on the main network again") {
+            E2e.manager.state.value.takeIf {
+                it.status == TunnelStatus.CONNECTED && it.runtimeInfo?.assignedIp?.startsWith(SITE_SUBNET) == true
+            }
+        }
+        val name = "back.$DNS_ZONE"
+        val address = E2e.retry(30_000) { InetAddress.getByName(name) }
+        assertEquals(SITE_IP, address.hostAddress)
+        assertTrue("query $name" in E2e.dnsLog())
+    }
+
     @Test
     fun disconnectWhileReconnecting() {
         val key = E2e.reset()

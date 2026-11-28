@@ -6,6 +6,13 @@ on:
 permissions:
   contents: write
 
+# One release run at a time, whatever the branch: two runs of one app version
+# share a tag, and a later run's stale-draft cleanup would replace the draft
+# an earlier run is still uploading to and publishing.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   setup:
     runs-on: ubuntu-latest

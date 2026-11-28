@@ -83,6 +83,9 @@ a plain `./gradlew connectedAndroidTest` passes without servers.
 - the split-DNS forwarder works again after that reconnect;
 - a server back on other networks makes the app connect afresh on a new
   interface with the new addresses and routes (and back again);
+- with split DNS on, that fresh connect still finds the server (the service
+  holds the routes on an interface with the underlying network's resolvers
+  meanwhile, not the stopped forwarder), and the forwarder answers again after;
 - a disconnect while reconnecting ends the session cleanly, and a fresh
   connect works once the server is back.
 

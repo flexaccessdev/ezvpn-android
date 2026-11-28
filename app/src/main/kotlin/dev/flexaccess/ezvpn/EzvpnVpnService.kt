@@ -2,6 +2,8 @@ package dev.flexaccess.ezvpn
 
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.InetAddresses
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -63,18 +65,13 @@ class EzvpnVpnService : VpnService() {
     private class Session(val profileId: UUID) {
         var handle = 0L
         var tun: ParcelFileDescriptor? = null
+        /** What [tun] was established from. */
+        var plan: TunnelPlan? = null
         var stopRequested = false
         var monitor: NetworkMonitor? = null
         var poll: ScheduledFuture<*>? = null
         /** Whether the last poll saw the core reconnecting. */
         var reconnecting = false
-        /** Our copies of the protected fallback-DNS sockets; closed once the core has its dups. */
-        var dnsSockets: List<ParcelFileDescriptor> = emptyList()
-
-        fun closeDnsSockets() {
-            dnsSockets.forEach { runCatching { it.close() } }
-            dnsSockets = emptyList()
-        }
     }
 
     private lateinit var manager: TunnelsManager
@@ -199,15 +196,18 @@ class EzvpnVpnService : VpnService() {
         // the underlying network's resolvers and sockets that bypass the VPN to
         // reach them (protect() works before establish(), and on a socket made
         // while our interface is up). The resolvers come from the underlying,
-        // non-VPN network.
+        // non-VPN network. The connect thread owns these sockets: the core
+        // borrows their fds until connect returns (it keeps its own dups), so
+        // they are closed there, never by a teardown racing it.
+        val dnsSockets = if (DnsProxy.isEnabled(profile)) {
+            listOfNotNull(protectedUdpSocket(OsConstants.AF_INET), protectedUdpSocket(OsConstants.AF_INET6))
+        } else {
+            emptyList()
+        }
         val dnsProxy = if (DnsProxy.isEnabled(profile)) {
-            session.dnsSockets = listOfNotNull(
-                protectedUdpSocket(OsConstants.AF_INET),
-                protectedUdpSocket(OsConstants.AF_INET6),
-            )
             DnsProxyRequest(
                 fallbackServers = underlyingDnsServers(cm),
-                fallbackFds = session.dnsSockets.map { it.fd },
+                fallbackFds = dnsSockets.map { it.fd },
             ).also { Log.i(TAG, "split DNS: fallback resolvers ${it.fallbackServers}") }
         } else {
             null
@@ -215,15 +215,17 @@ class EzvpnVpnService : VpnService() {
 
         val configJson = TunnelConfigJson.build(profile, authKey, relayToken, dnsProxy)
         thread(name = "ezvpn-connect") {
-            val result = runCatching { EzvpnNative.connect(configJson) }
+            val result = try {
+                runCatching { EzvpnNative.connect(configJson) }
+            } finally {
+                dnsSockets.forEach { runCatching { it.close() } }
+            }
             // The service went away meanwhile: nobody else holds this handle.
             if (!post { afterConnect(session, profile, authKey, result) }) result.onSuccess { EzvpnNative.stop(it) }
         }
     }
 
     private fun afterConnect(session: Session, profile: TunnelProfile, authKey: String, connected: Result<Long>) {
-        // The core dup'ed the fallback sockets it needs during connect.
-        session.closeDnsSockets()
         val handle = connected.getOrElse { e ->
             if (session.stopRequested || current !== session) return
             Log.e(TAG, "connect failed: ${e.message}")
@@ -252,20 +254,7 @@ class EzvpnVpnService : VpnService() {
             return
         }
 
-        val builder = Builder().setSession(profile.name).setMtu(plan.mtu)
-        plan.address4?.let { builder.addAddress(it.address, 32) }
-        plan.address6?.let { builder.addAddress(it.address, 128) }
-        (plan.routes4 + plan.routes6).forEach { builder.addRoute(it.address, it.prefixLength) }
-        // Underlay hosts stay reachable off-tunnel as throw routes inside the
-        // routed prefixes (longest match wins).
-        (plan.bypass4 + plan.bypass6).forEach {
-            builder.excludeRoute(android.net.IpPrefix(InetAddress.getByAddress(it.bytes), it.prefixLength))
-        }
-        plan.dnsServers.forEach { builder.addDnsServer(it) }
-        // An address family with no address on the interface is blocked for
-        // every app by default; we are a split tunnel, so let it bypass instead.
-        if (plan.address4 == null) builder.allowFamily(OsConstants.AF_INET)
-        if (plan.address6 == null) builder.allowFamily(OsConstants.AF_INET6)
+        val builder = interfaceBuilder(profile, plan, plan.dnsServers.map { InetAddresses.parseNumericAddress(it) })
 
         // On a reconnect afresh the previous interface is still up: the new
         // one replaces it, and the old fd is closed only after that, so the
@@ -282,6 +271,7 @@ class EzvpnVpnService : VpnService() {
         }
         session.tun?.let { old -> runCatching { old.close() } }
         session.tun = tun
+        session.plan = plan
 
         try {
             EzvpnNative.run(handle, tun.fd)
@@ -354,7 +344,53 @@ class EzvpnVpnService : VpnService() {
             teardown(session, "The connectivity service is unavailable.")
             return
         }
+        holdInterface(session, profile, cm)
         beginConnect(session, profile, authKey, cm)
+    }
+
+    /**
+     * The VPN interface for [plan]: its addresses and routes, the underlay
+     * bypass, and [dnsServers] as its resolvers.
+     */
+    private fun interfaceBuilder(profile: TunnelProfile, plan: TunnelPlan, dnsServers: List<InetAddress>): Builder {
+        val builder = Builder().setSession(profile.name).setMtu(plan.mtu)
+        plan.address4?.let { builder.addAddress(it.address, 32) }
+        plan.address6?.let { builder.addAddress(it.address, 128) }
+        (plan.routes4 + plan.routes6).forEach { builder.addRoute(it.address, it.prefixLength) }
+        // Underlay hosts stay reachable off-tunnel as throw routes inside the
+        // routed prefixes (longest match wins).
+        (plan.bypass4 + plan.bypass6).forEach {
+            builder.excludeRoute(android.net.IpPrefix(InetAddress.getByAddress(it.bytes), it.prefixLength))
+        }
+        dnsServers.forEach { builder.addDnsServer(it) }
+        // An address family with no address on the interface is blocked for
+        // every app by default; we are a split tunnel, so let it bypass instead.
+        if (plan.address4 == null) builder.allowFamily(OsConstants.AF_INET)
+        if (plan.address6 == null) builder.allowFamily(OsConstants.AF_INET6)
+        return builder
+    }
+
+    /**
+     * Between the two sessions of a reconnect afresh, swap the stale interface
+     * for one with the same addresses and routes but the underlying network's
+     * resolvers. The new session's iroh endpoint resolves its names (discovery,
+     * relay hostnames) with the active network's DNS servers, which on the
+     * stale interface are the stopped session's proxy or the tunnel's own
+     * resolvers, neither answering now. The new session's interface replaces
+     * this one; nothing reads it meanwhile, as nothing read the stale one.
+     */
+    private fun holdInterface(session: Session, profile: TunnelProfile, cm: ConnectivityManager) {
+        val plan = session.plan ?: return
+        val dns = underlyingLink(cm)?.dnsServers.orEmpty()
+        val held = try {
+            interfaceBuilder(profile, plan, dns).establish()
+        } catch (e: Exception) {
+            Log.w(TAG, "cannot hold the interface for the reconnect: ${e.message}")
+            null
+        } ?: return
+        session.tun?.let { old -> runCatching { old.close() } }
+        session.tun = held
+        Log.i(TAG, "holding the interface with the underlying resolvers $dns")
     }
 
     /** Tear the session down (idempotent per session) and report. Worker thread. */
@@ -374,7 +410,7 @@ class EzvpnVpnService : VpnService() {
         // away with it.
         runCatching { session.tun?.close() }
         session.tun = null
-        session.closeDnsSockets()
+        session.plan = null
         current = null
         Log.i(TAG, "tunnel stopped" + (error?.let { ": $it" } ?: ""))
         manager.onDisconnected(session.profileId, error)
@@ -413,12 +449,22 @@ class EzvpnVpnService : VpnService() {
     }
 
     /**
-     * The resolvers of the network the device would use without us: the first
-     * non-VPN network with Internet, Wi-Fi/Ethernet preferred over cellular.
-     * IPv6 link-local resolvers carry their interface index as `%<index>` so the
-     * core can address them.
+     * The resolvers of the [underlyingLink], as literals. IPv6 link-local
+     * resolvers carry their interface index as `%<index>` so the core can
+     * address them.
      */
-    private fun underlyingDnsServers(cm: ConnectivityManager): List<String> {
+    private fun underlyingDnsServers(cm: ConnectivityManager): List<String> =
+        underlyingLink(cm)?.dnsServers.orEmpty().map { addr ->
+            val text = IpLiteral.format(addr.address)
+            val scope = (addr as? Inet6Address)?.takeIf { it.isLinkLocalAddress }?.scopeId ?: 0
+            if (scope > 0) "$text%$scope" else text
+        }
+
+    /**
+     * The network the device would use without us: the first non-VPN network
+     * with Internet, Wi-Fi/Ethernet preferred over cellular.
+     */
+    private fun underlyingLink(cm: ConnectivityManager): LinkProperties? {
         @Suppress("DEPRECATION")
         val candidates = cm.allNetworks.mapNotNull { network ->
             val caps = cm.getNetworkCapabilities(network) ?: return@mapNotNull null
@@ -428,12 +474,7 @@ class EzvpnVpnService : VpnService() {
             val rank = if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) 1 else 0
             rank to link
         }
-        val link = candidates.minByOrNull { it.first }?.second ?: return emptyList()
-        return link.dnsServers.map { addr ->
-            val text = IpLiteral.format(addr.address)
-            val scope = (addr as? Inet6Address)?.takeIf { it.isLinkLocalAddress }?.scopeId ?: 0
-            if (scope > 0) "$text%$scope" else text
-        }
+        return candidates.minByOrNull { it.first }?.second
     }
 
     /**
