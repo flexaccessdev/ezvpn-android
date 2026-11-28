@@ -11,6 +11,7 @@ import android.net.VpnService
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -344,8 +345,41 @@ class EzvpnVpnService : VpnService() {
             teardown(session, "The connectivity service is unavailable.")
             return
         }
-        holdInterface(session, profile, cm)
-        beginConnect(session, profile, authKey, cm)
+        val held = holdInterface(session, profile, cm)
+        if (held.isNullOrEmpty()) {
+            beginConnect(session, profile, authKey, cm)
+        } else {
+            whenPublished(session, cm, held.toSet(), SystemClock.elapsedRealtime()) {
+                beginConnect(session, profile, authKey, cm)
+            }
+        }
+    }
+
+    /**
+     * Run [then] on the worker once the active network (ours, as this app is
+     * not excluded from its own VPN) lists [dns] as its resolvers, or after
+     * [HOLD_PUBLISH_MILLIS] regardless: Android publishes an established
+     * interface's link properties after establish() returns, and the next
+     * endpoint reads them. Dropped if the session ends meanwhile.
+     */
+    private fun whenPublished(session: Session, cm: ConnectivityManager, dns: Set<InetAddress>, since: Long, then: () -> Unit) {
+        if (session.stopRequested || current !== session) return
+        val seen = cm.activeNetwork?.let { cm.getLinkProperties(it) }?.dnsServers?.toSet()
+        val waited = SystemClock.elapsedRealtime() - since
+        if (seen == dns || waited >= HOLD_PUBLISH_MILLIS) {
+            if (seen == dns) {
+                Log.i(TAG, "held interface published after ${waited}ms")
+            } else {
+                Log.w(TAG, "held interface not published after ${waited}ms (active DNS $seen), connecting anyway")
+            }
+            then()
+            return
+        }
+        try {
+            worker.schedule({ whenPublished(session, cm, dns, since, then) }, 50, TimeUnit.MILLISECONDS)
+        } catch (e: RejectedExecutionException) {
+            Log.i(TAG, "service gone, dropped a late task")
+        }
     }
 
     /**
@@ -378,19 +412,27 @@ class EzvpnVpnService : VpnService() {
      * stale interface are the stopped session's proxy or the tunnel's own
      * resolvers, neither answering now. The new session's interface replaces
      * this one; nothing reads it meanwhile, as nothing read the stale one.
+     * The resolvers it holds with, or null when it could not.
+     *
+     * Known trade-off: while held, every app's lookups (match-domain names
+     * included) go to the underlying resolvers, as with the VPN off, instead
+     * of failing. Keeping them in the tunnel needs the core to take an
+     * explicit underlay resolver for its endpoint and flexaccess-iroh's relay
+     * probes (see README, reconnect).
      */
-    private fun holdInterface(session: Session, profile: TunnelProfile, cm: ConnectivityManager) {
-        val plan = session.plan ?: return
+    private fun holdInterface(session: Session, profile: TunnelProfile, cm: ConnectivityManager): List<InetAddress>? {
+        val plan = session.plan ?: return null
         val dns = underlyingLink(cm)?.dnsServers.orEmpty()
         val held = try {
             interfaceBuilder(profile, plan, dns).establish()
         } catch (e: Exception) {
             Log.w(TAG, "cannot hold the interface for the reconnect: ${e.message}")
             null
-        } ?: return
+        } ?: return null
         session.tun?.let { old -> runCatching { old.close() } }
         session.tun = held
         Log.i(TAG, "holding the interface with the underlying resolvers $dns")
+        return dns
     }
 
     /** Tear the session down (idempotent per session) and report. Worker thread. */
@@ -569,6 +611,9 @@ class EzvpnVpnService : VpnService() {
     companion object {
         private const val TAG = "ezvpn"
         private const val POLL_MILLIS = 1000L
+
+        /** How long a reconnect afresh waits for the held interface's DNS to show. */
+        private const val HOLD_PUBLISH_MILLIS = 2000L
         const val ACTION_CONNECT = "dev.flexaccess.ezvpn.CONNECT"
         const val EXTRA_PROFILE_ID = "profile_id"
 

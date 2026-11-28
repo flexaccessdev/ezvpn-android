@@ -145,7 +145,13 @@ DNS, the in-place reconnect and the screens. See [docs/e2e.md](docs/e2e.md).
 A lost session (the server restarted, or a heartbeat or idle timeout) is
 reconnected in place on the same interface, shown as *Reconnecting…*; if the
 server comes back with other addresses, the app connects afresh on a new
-interface. Network changes disconnect the tunnel (reconnect on the new
+interface. While that fresh connect runs (seconds, and only after such a
+server-side change), the routes stay up but the VPN's DNS servers are the
+underlying network's, so the new session can resolve discovery and relay
+names: in that window every app's lookups, match-domain names included, go to
+the network's resolvers, as they would with the VPN off, instead of failing
+against the stopped session. Keeping them in the tunnel would need the core to
+take an explicit underlay resolver for its endpoints and relay probes. Network changes disconnect the tunnel (reconnect on the new
 network), as in the Apple app. A
 profile whose split-tunnel prefix overlaps the Wi-Fi/Ethernet subnet the device
 is on is refused, since routing the local subnet into the tunnel would cut the
