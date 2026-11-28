@@ -103,9 +103,10 @@ object E2e {
         key: AuthKeyStore.Key,
         dnsServers: List<String> = emptyList(),
         dnsMatchDomains: List<String> = emptyList(),
+        name: String = server,
     ): TunnelProfile {
         val profile = TunnelProfile(
-            name = server,
+            name = name,
             serverNodeId = if (server == SITE) siteNodeId else lockedNodeId,
             authKeyId = key.id,
             dnsServers = dnsServers,
