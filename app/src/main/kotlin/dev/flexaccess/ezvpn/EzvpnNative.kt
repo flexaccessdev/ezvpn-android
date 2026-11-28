@@ -3,20 +3,20 @@ package dev.flexaccess.ezvpn
 import android.content.Context
 
 /**
- * The JNI surface of libezvpn.so (ezvpn `src/ffi_android.rs`). The symbol
- * names in the Rust side are bound to exactly this class, so it must stay
+ * The JNI surface of libezvpn.so (../ezvpn's `src/ffi_android.rs`). The Rust
+ * symbol names are bound to exactly this class, so it must stay
  * `dev.flexaccess.ezvpn.EzvpnNative` whatever the applicationId is.
  *
- * Lifecycle, one session at a time:
- *  1. [connect] — connect + handshake (blocks; call off the main thread).
- *     Returns a handle and stores the network-config JSON in `out[0]`, or
- *     returns 0 with the error message in `out[0]`.
+ * Failures throw [IllegalStateException] with the core's message. JSON shapes
+ * are the ones ezvpn's `ios/ezvpn.h` documents, plus the Android-only
+ * `dns_proxy` config object. One session at a time:
+ *  1. [connect] — connect + handshake (blocks; call off the main thread);
+ *     [networkConfig] then has what the server assigned.
  *  2. [run] — hand the `VpnService.Builder.establish()` fd to the data loop.
- *  3. [stop] — exactly once per successful connect; the handle is dead after.
- *
- * When the data loop ends on its own (server closed, idle timeout, I/O error)
- * the library calls [onTunnelExit] on a background thread; a [stop] never
- * triggers it. All JSON shapes are documented in ezvpn's `ios/ezvpn.h`.
+ *     A lost session is reconnected in place; [state] reports it.
+ *  3. [stop] — exactly once per successful connect, and never while another
+ *     call on the handle is in flight ([EzvpnVpnService] makes every call on
+ *     a handle from its one session thread).
  */
 object EzvpnNative {
     init {
@@ -28,50 +28,32 @@ object EzvpnNative {
      * registration iroh's Android DNS and interface discovery need. Call from
      * `Application.onCreate` before any other entry point. Idempotent.
      */
-    @JvmStatic
-    external fun init(context: Context)
+    @JvmStatic external fun init(context: Context)
+
+    /** `{"created":…,"public_key":"ed25519-pub:…","secret_key":"ed25519-sec:…"}`. */
+    @JvmStatic external fun generateClientKey(): String
+
+    /** The `ed25519-pub:…` half of a secret key; throws for one that doesn't parse. */
+    @JvmStatic external fun clientPublicKey(secret: String): String
+
+    /** Connect and handshake; returns the handle. Blocks for seconds: off the main thread. */
+    @JvmStatic external fun connect(configJson: String): Long
+
+    /** The network-config JSON the handle's connect returned. */
+    @JvmStatic external fun networkConfig(handle: Long): String
+
+    /** Start the data loop on the fd (dup'ed before this returns). */
+    @JvmStatic external fun run(handle: Long, tunFd: Int)
 
     /**
-     * A fresh ed25519 client keypair as
-     * `{"created":…,"public_key":"ed25519-pub:…","secret_key":"ed25519-sec:…"}`.
-     * Throws [RuntimeException] when the system RNG is unavailable.
+     * The run loop's latest state:
+     * `{"state":"up"|"reconnecting"|"ended"|"reconfigure","message":…}`
+     * (see `tunnelcore.RunState`). `ended` and `reconfigure` are final.
      */
-    @JvmStatic
-    external fun generateClientKey(): String
+    @JvmStatic external fun state(handle: Long): String
 
-    /**
-     * The `ed25519-pub:…` half of a secret key, or null when the secret does
-     * not parse — which also makes this the validator for pasted keys.
-     */
-    @JvmStatic
-    external fun clientPublicKey(secret: String): String?
+    /** The live iroh path / custom-relay snapshot JSON. Blocks on relay health checks. */
+    @JvmStatic external fun connPath(handle: Long): String
 
-    @JvmStatic
-    external fun connect(configJson: String, out: Array<String?>): Long
-
-    /** 0 on success, -1 on error (bad handle, no pending session, dup failure). */
-    @JvmStatic
-    external fun run(handle: Long, tunFd: Int): Int
-
-    /** The live iroh path / custom-relay snapshot as JSON, or null for a dead handle. */
-    @JvmStatic
-    external fun connPath(handle: Long): String?
-
-    @JvmStatic
-    external fun stop(handle: Long)
-
-    fun interface ExitListener {
-        /** Called on a library thread; `error` is null for a clean end. */
-        fun onTunnelExit(handle: Long, error: String?)
-    }
-
-    /** The service installs itself here while it owns a session. */
-    @Volatile
-    var exitListener: ExitListener? = null
-
-    /** Entry point the library calls (static, signature `(JLjava/lang/String;)V`). */
-    @JvmStatic
-    fun onTunnelExit(handle: Long, error: String?) {
-        exitListener?.onTunnelExit(handle, error)
-    }
+    @JvmStatic external fun stop(handle: Long)
 }

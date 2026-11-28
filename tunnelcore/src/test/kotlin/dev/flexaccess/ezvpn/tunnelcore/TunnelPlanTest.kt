@@ -43,6 +43,28 @@ class TunnelPlanTest {
     }
 
     @Test
+    fun quicAddrDiscoveryOnlyWithCustomRelays() {
+        // The core refuses the setting with the default relays, whichever value it has.
+        assertEquals(true, JSONObject(TunnelConfigJson.build(profile, "s", null)).getBoolean("relay_quic_addr_discovery"))
+        val off = profile.copy(relayQuicAddrDiscovery = false)
+        assertEquals(false, JSONObject(TunnelConfigJson.build(off, "s", null)).getBoolean("relay_quic_addr_discovery"))
+        val noRelays = off.copy(relayUrls = emptyList())
+        assertTrue(!JSONObject(TunnelConfigJson.build(noRelays, "s", null)).has("relay_quic_addr_discovery"))
+    }
+
+    @Test
+    fun decodesRunStates() {
+        assertEquals(RunState.Up, RunState.parse("""{"state":"up","message":null}"""))
+        assertEquals(RunState.Reconnecting("lost"), RunState.parse("""{"state":"reconnecting","message":"lost"}"""))
+        assertEquals(RunState.Ended(null), RunState.parse("""{"state":"ended","message":null}"""))
+        assertEquals(RunState.Ended("auth"), RunState.parse("""{"state":"ended","message":"auth"}"""))
+        assertEquals(RunState.Reconfigure("ip"), RunState.parse("""{"state":"reconfigure","message":"ip"}"""))
+        // Anything unreadable ends the session rather than leaving it hanging.
+        assertTrue(RunState.parse("nope") is RunState.Ended)
+        assertTrue(RunState.parse("""{"state":"later"}""") is RunState.Ended)
+    }
+
+    @Test
     fun parsesDualStackReply() {
         val net = NetworkConfig.parse(dualStack)!!
         assertEquals("10.124.0.2", net.assignedIp)
@@ -84,15 +106,13 @@ class TunnelPlanTest {
     }
 
     @Test
-    fun planRoutesGatewayAndCarvesOutBypass() {
+    fun planRoutesGatewayAndExcludesBypass() {
         val plan = TunnelPlan.from(NetworkConfig.parse(dualStack)!!, profile)
         assertEquals("10.124.0.2/32", plan.address4.toString())
         assertEquals("fd7a::2/128", plan.address6.toString())
         assertEquals("10.124.0.1", plan.remoteAddress)
-        // Gateway host route + 10/8 minus the bypass /32.
-        assertTrue(plan.routes4.contains(IpPrefix.parse("10.124.0.1/32")))
-        assertTrue(plan.routes4.none { it.containsAddress(IpLiteral.parse("10.9.9.9")!!) })
-        assertTrue(plan.routes4.any { it.containsAddress(IpLiteral.parse("10.200.0.1")!!) })
+        // Gateway host route + 10/8, whole; the bypass /32 goes to excludeRoute.
+        assertEquals(listOf(IpPrefix.parse("10.0.0.0/8"), IpPrefix.parse("10.124.0.1/32")), plan.routes4)
         assertEquals(listOf(IpPrefix.parse("10.9.9.9/32")), plan.bypass4)
         assertEquals(listOf(IpPrefix.parse("fd00::/8"), IpPrefix.parse("fd7a::1/128")), plan.routes6)
         assertTrue(plan.warnings.isEmpty())
@@ -101,29 +121,22 @@ class TunnelPlanTest {
     }
 
     @Test
-    fun planExcludesBypassInsteadOfSubtractingWhenThePlatformCan() {
+    fun planExcludesBothFamiliesBypass() {
         val net = NetworkConfig.parse(
             """{"assigned_ip":"10.124.0.2","netmask":"255.255.255.255","gateway":"10.124.0.1",
                 "assigned_ip6":"fd7a::2","prefix_len6":128,"gateway6":"fd7a::1","mtu":1280,
                 "excluded_routes":["10.9.9.9/32"],"excluded_routes6":["fd00:1::5/128"]}""",
         )!!
-        val plan = TunnelPlan.from(net, profile, excludeRoutes = true)
-        assertTrue(plan.bypassExcluded)
+        val plan = TunnelPlan.from(net, profile)
         // Routes stay whole; the bypass hosts go to excludeRoute.
         assertEquals(listOf(IpPrefix.parse("10.0.0.0/8"), IpPrefix.parse("10.124.0.1/32")), plan.routes4)
         assertEquals(listOf(IpPrefix.parse("fd00::/8"), IpPrefix.parse("fd7a::1/128")), plan.routes6)
         assertEquals(listOf(IpPrefix.parse("10.9.9.9/32")), plan.bypass4)
         assertEquals(listOf(IpPrefix.parse("fd00:1::5/128")), plan.bypass6)
         assertTrue(plan.warnings.isEmpty())
-        // Same input subtracted: the /128 splits fd00::/8 into 120 prefixes.
-        val subtracted = TunnelPlan.from(net, profile, excludeRoutes = false)
-        assertTrue(!subtracted.bypassExcluded)
-        assertEquals(121, subtracted.routes6.size)
-        assertTrue(subtracted.routes6.none { it.containsAddress(IpLiteral.parse("fd00:1::5")!!) })
-        // A resolver on a bypassed address is uncovered under both shapes.
+        // A resolver on a bypassed address is not carried by the tunnel.
         val onBypass = profile.copy(dnsServers = listOf("10.9.9.9"))
-        assertTrue(TunnelPlan.from(net, onBypass, excludeRoutes = true).warnings.single().contains("10.9.9.9"))
-        assertTrue(TunnelPlan.from(net, onBypass, excludeRoutes = false).warnings.single().contains("10.9.9.9"))
+        assertTrue(TunnelPlan.from(net, onBypass).warnings.single().contains("10.9.9.9"))
     }
 
     @Test

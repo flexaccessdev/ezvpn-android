@@ -24,6 +24,13 @@ data class TunnelProfile(
     /** Which key from the app's shared auth-key list this profile authenticates with. */
     val authKeyId: String,
     val relayUrls: List<String> = emptyList(),
+    /**
+     * Whether the custom relays serve QUIC address discovery, all of them or
+     * none. Off for relays behind a Cloudflare Tunnel or another HTTP-only
+     * front, which otherwise delay each connect by up to 3 s. Only meaningful
+     * with [relayUrls]: the core refuses the setting with the default relays.
+     */
+    val relayQuicAddrDiscovery: Boolean = true,
     /** IPv4 CIDRs to route through the tunnel (split tunnel). */
     val routes: List<String> = emptyList(),
     /** IPv6 CIDRs to route through the tunnel (split tunnel). */
@@ -43,6 +50,7 @@ data class TunnelProfile(
         put(KEY_SERVER_NODE_ID, serverNodeId)
         put(KEY_AUTH_KEY_ID, authKeyId)
         put(KEY_RELAY_URLS, JSONArray(relayUrls))
+        put(KEY_RELAY_QUIC_ADDR_DISCOVERY, relayQuicAddrDiscovery)
         put(KEY_ROUTES, JSONArray(routes))
         put(KEY_ROUTES6, JSONArray(routes6))
         put(KEY_DNS_SERVERS, JSONArray(dnsServers))
@@ -55,6 +63,7 @@ data class TunnelProfile(
         const val KEY_SERVER_NODE_ID = "server_node_id"
         const val KEY_AUTH_KEY_ID = "auth_key_id"
         const val KEY_RELAY_URLS = "relay_urls"
+        const val KEY_RELAY_QUIC_ADDR_DISCOVERY = "relay_quic_addr_discovery"
         const val KEY_ROUTES = "routes"
         const val KEY_ROUTES6 = "routes6"
         const val KEY_DNS_SERVERS = "dns_servers"
@@ -69,6 +78,7 @@ data class TunnelProfile(
                 serverNodeId = obj.optString(KEY_SERVER_NODE_ID, ""),
                 authKeyId = obj.optString(KEY_AUTH_KEY_ID, ""),
                 relayUrls = obj.optJSONArray(KEY_RELAY_URLS).toStringList(),
+                relayQuicAddrDiscovery = obj.optBoolean(KEY_RELAY_QUIC_ADDR_DISCOVERY, true),
                 routes = obj.optJSONArray(KEY_ROUTES).toStringList(),
                 routes6 = obj.optJSONArray(KEY_ROUTES6).toStringList(),
                 dnsServers = obj.optJSONArray(KEY_DNS_SERVERS).toStringList(),

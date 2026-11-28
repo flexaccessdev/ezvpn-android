@@ -27,6 +27,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -56,8 +57,8 @@ fun TunnelListScreen(
                 actions = {
                     // The auth keys are shared across profiles, so they are
                     // managed from the root screen (and the editor's picker).
-                    IconButton(onClick = onKeys) { Icon(Icons.Default.VpnKey, contentDescription = stringResource(R.string.tunnel_list_auth_keys)) }
-                    IconButton(onClick = onAdd) { Icon(Icons.Default.Add, contentDescription = stringResource(R.string.tunnel_list_add_profile)) }
+                    IconButton(onClick = onKeys, modifier = Modifier.testTag("keys")) { Icon(Icons.Default.VpnKey, contentDescription = stringResource(R.string.tunnel_list_auth_keys)) }
+                    IconButton(onClick = onAdd, modifier = Modifier.testTag("addProfile")) { Icon(Icons.Default.Add, contentDescription = stringResource(R.string.tunnel_list_add_profile)) }
                 },
             )
         },
@@ -104,7 +105,8 @@ private fun TunnelRow(
         Modifier
             .fillMaxWidth()
             .clickable { onOpen(profile.id) }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("profile:${profile.name}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -115,6 +117,7 @@ private fun TunnelRow(
                 if (waiting) stringResource(R.string.tunnel_list_waiting) else status.displayText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("rowStatus:${profile.name}"),
             )
         }
         Spacer(Modifier.width(4.dp))
@@ -122,6 +125,7 @@ private fun TunnelRow(
             checked = isOn,
             onCheckedChange = { on -> if (on) onConnect(profile.id) else onDisconnect() },
             enabled = status != TunnelStatus.DISCONNECTING,
+            modifier = Modifier.testTag("switch:${profile.name}"),
         )
     }
 }

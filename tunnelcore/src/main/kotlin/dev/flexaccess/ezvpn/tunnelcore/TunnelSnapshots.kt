@@ -75,3 +75,34 @@ object TunnelSnapshotDecoder {
         return TunnelConnectionSnapshot(paths, relays)
     }
 }
+
+/** The run loop's state as the core's `state` reports it (ezvpn `src/ffi_android.rs`). */
+sealed class RunState {
+    /** Connected, traffic flowing (or not yet running). */
+    object Up : RunState()
+
+    /** The session was lost; the core is reconnecting in place. */
+    data class Reconnecting(val reason: String) : RunState()
+
+    /** Final: the loop ended; `error` is null for a clean end. */
+    data class Ended(val error: String?) : RunState()
+
+    /** Final: the server handed back different network settings; connect afresh. */
+    data class Reconfigure(val change: String) : RunState()
+
+    companion object {
+        /** Decode `state`'s JSON; anything unreadable is a final [Ended] with the raw text. */
+        fun parse(json: String): RunState {
+            val obj = runCatching { JSONObject(json) }.getOrNull()
+                ?: return Ended("unreadable tunnel state: $json")
+            val message = if (obj.isNull("message")) null else obj.optString("message")
+            return when (obj.optString("state")) {
+                "up" -> Up
+                "reconnecting" -> Reconnecting(message ?: "session lost")
+                "ended" -> Ended(message)
+                "reconfigure" -> Reconfigure(message ?: "network settings changed")
+                else -> Ended("unknown tunnel state: $json")
+            }
+        }
+    }
+}

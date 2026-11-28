@@ -1,0 +1,144 @@
+name: Release (Manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One release run at a time, whatever the branch: two runs of one app version
+# share a tag, and a later run's stale-draft cleanup would replace the draft
+# an earlier run is still uploading to and publishing.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release_tag: ${{ steps.tag.outputs.release_tag }}
+      release_title: ${{ steps.tag.outputs.release_title }}
+      is_prerelease: ${{ steps.tag.outputs.is_prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract version from gradle.properties
+        id: version
+        run: |
+          # The app's own version, independent of the core pin (ezvpn.releaseTag).
+          VERSION=$(sed -n 's/^ezvpn\.versionName=//p' gradle.properties)
+          if [ -z "$VERSION" ]; then
+            echo "::error::Could not read ezvpn.versionName from gradle.properties"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Generate Tag
+        id: tag
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Tag and name are always derived from ezvpn.versionName so the flow is
+          # uniform across releases and prereleases. Whether it's a prerelease is decided
+          # purely by the branch this workflow runs against (anything other than main).
+          echo "release_tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "release_title=Prerelease v$VERSION" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_title=Release v$VERSION" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Abort if tag already exists
+        run: |
+          if git ls-remote --tags origin "refs/tags/${{ steps.tag.outputs.release_tag }}" | grep -q .; then
+            echo "::error::Tag ${{ steps.tag.outputs.release_tag }} already exists on remote"
+            exit 1
+          fi
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Clean up any leftover draft from a previous failed run with the same tag.
+          # A draft release doesn't create the git tag on the remote, so a stale draft is the
+          # only thing that can collide here (real published tags are caught by the step above).
+          if gh release view "${{ steps.tag.outputs.release_tag }}" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx true; then
+            echo "Deleting stale draft release ${{ steps.tag.outputs.release_tag }}"
+            gh release delete "${{ steps.tag.outputs.release_tag }}" --yes
+          fi
+          args=()
+          if [ "${{ steps.tag.outputs.is_prerelease }}" = "true" ]; then
+            args+=(--prerelease)
+          else
+            # Generate notes against the previous *stable* release, not the latest prerelease.
+            prev_stable=$(gh release list --exclude-pre-releases --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // empty')
+            if [ -n "$prev_stable" ]; then
+              args+=(--notes-start-tag "$prev_stable")
+            fi
+          fi
+          gh release create "${{ steps.tag.outputs.release_tag }}" \
+            --draft \
+            --target "${{ github.sha }}" \
+            --title "${{ steps.tag.outputs.release_title }}" \
+            --generate-notes \
+            "${args[@]}"
+
+  # The release APK, unsigned: no signing key lives in CI. Sign it before it
+  # goes on a device (scripts/build-release-apk.sh builds a signed one
+  # locally). libezvpn.so for both ABIs comes from the pinned core release
+  # (ezvpn.releaseTag), checked against ezvpn.releaseSha256.
+  build-apk:
+    needs: setup
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Tests
+        run: ./gradlew :tunnelcore:test :app:testDebugUnitTest --console=plain
+
+      - name: Build the unsigned release APK
+        run: ./gradlew :app:assembleRelease --console=plain
+
+      - name: Rename APK
+        run: |
+          mkdir -p dist
+          mv app/build/outputs/apk/release/app-release-unsigned.apk \
+            "dist/ezvpn-android-${{ needs.setup.outputs.version }}-unsigned.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-apk
+          path: dist/ezvpn-android-${{ needs.setup.outputs.version }}-unsigned.apk
+
+  publish-release:
+    needs: [setup, build-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: List artifacts
+        run: ls -la artifacts/
+
+      - name: Upload artifacts to draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "${{ needs.setup.outputs.release_tag }}" artifacts/* --clobber
+
+      - name: Publish release (remove draft, creates the tag)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "${{ needs.setup.outputs.release_tag }}" --draft=false
