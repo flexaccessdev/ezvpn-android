@@ -16,6 +16,12 @@ scripts/run-device.sh --no-log   # the local core build, for the device's ABI
 EZVPN_LOCAL_JNILIBS=1 scripts/e2e.sh
 ```
 
+`scripts/e2e.sh --serve` runs no tests: it starts the same servers, installs
+the app with the run's key and a profile for each case (`ManualSetup`:
+`site`, `site split DNS`, `locked`), prints the addresses to try and the
+`curl` commands that restart, pause and renumber the site server, and keeps
+everything up until interrupted.
+
 One run at a time: a second one, while the first is going, stops at once
 (`build/e2e/lock`). The script needs Linux (the servers' TUN devices),
 passwordless `sudo` for two things only — starting the control endpoint as

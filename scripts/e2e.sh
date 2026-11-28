@@ -36,6 +36,10 @@
 #
 # Usage: scripts/e2e.sh [gradle arguments]
 #   scripts/e2e.sh -Pandroid.testInstrumentationRunnerArguments.class=dev.flexaccess.ezvpn.TunnelE2eTest
+#        scripts/e2e.sh --serve
+#   --serve: no tests. Install the app, set it up with the run's key and a
+#   profile per server (ManualSetup), print what to try, and keep the
+#   servers up until interrupted.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -60,8 +64,14 @@ info() { echo "== $*"; }
 die() { echo "e2e: error: $*" >&2; exit 1; }
 
 case "${1:-}" in
-  -h|--help) sed -n '2,37p' "${BASH_SOURCE[0]}"; exit 0 ;;
+  -h|--help) sed -n '2,41p' "${BASH_SOURCE[0]}"; exit 0 ;;
 esac
+serve=0
+if [ "${1:-}" = --serve ]; then
+  serve=1
+  shift
+  [ $# = 0 ] || die '--serve takes no other arguments'
+fi
 [ "$(uname -s)" = Linux ] || die 'the servers need Linux (a TUN device through CAP_NET_ADMIN)'
 for tool in uv curl sudo setpriv; do command -v "$tool" >/dev/null || die "$tool not found"; done
 sudo -n true 2>/dev/null || die 'sudo needs a password: run `sudo -v` first'
@@ -219,6 +229,9 @@ cleanup() {
   wait 2>/dev/null || true
 }
 trap cleanup EXIT
+# A signal exits through the EXIT trap too, so the servers stop with us.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 info "starting the e2e servers ($("$ezvpn" --version))"
 # uv's Python, by an absolute path root can run too.
@@ -260,6 +273,54 @@ if [ "$ready" != 1 ]; then
 fi
 echo "   site   $site_node_id, http://$SITE_IP:$site_port, control on $control_port"
 echo "   locked $locked_node_id"
+
+# --- serve: set the app up for trying by hand ------------------------------------
+
+if [ "$serve" = 1 ]; then
+  info "installing the app on $ANDROID_SERIAL"
+  ./gradlew :app:installDebug :app:installDebugAndroidTest --console=plain -q 9>&-
+  info "setting it up"
+  # am instrument, not connectedAndroidTest: that uninstalls the app after.
+  setup=$(adb shell am instrument -w \
+    -e manualSetup true \
+    -e siteNodeId "$site_node_id" \
+    -e lockedNodeId "$locked_node_id" \
+    -e authKey "$client_secret" \
+    -e sitePort "$site_port" \
+    -e controlPort "$control_port" \
+    -e class dev.flexaccess.ezvpn.ManualSetup \
+    dev.flexaccess.ezvpn.test/androidx.test.runner.AndroidJUnitRunner 9>&-)
+  if ! grep -q 'OK (1 test)' <<<"$setup" || grep -q 'AssumptionViolated' <<<"$setup"; then
+    echo "$setup" >&2
+    die 'the app setup failed'
+  fi
+  adb shell am start -n dev.flexaccess.ezvpn/.MainActivity >/dev/null 9>&-
+  control="http://$SITE_IP:$control_port"
+  cat <<EOT
+
+The app on $ANDROID_SERIAL has three profiles (VPN consent already granted):
+  site             the dual-stack server
+  site split DNS   the same, resolving *.$DNS_ZONE through the tunnel
+  locked           a server that refuses this key
+
+Connected to site, the emulator's browser reaches:
+  http://$SITE_IP:$site_port/   http://[$SITE_IP6]:$site_port/   (and /page2.html)
+With site split DNS, also any name in the zone, e.g. http://www.$DNS_ZONE:$site_port/
+
+Things to do to the site server, from this machine:
+  curl -X POST $control/site/restart     # the app reconnects in place
+  curl -X POST $control/site/pause/20    # down for 20 s, then back
+  curl -X POST $control/site/renumber    # new addresses: connects afresh on a new
+                                         # interface (site then at http://$ALT_IP:$site_port/,
+                                         # control at http://$ALT_IP:$control_port)
+  curl -X POST <control>/site/reset      # back to the main network
+Logs: $RUN (site.log, control.log, dns.log), and adb logcat -s ezvpn
+
+Servers up until interrupted (Ctrl-C).
+EOT
+  wait "${pids[@]}" || true
+  die 'the servers stopped'
+fi
 
 # --- tests -----------------------------------------------------------------------
 
