@@ -16,13 +16,13 @@ Design and the JNI contract are documented in the core repo:
 | Module | What |
 |---|---|
 | `app` | The Compose app (`MainActivity`, screens under `ui/`), `EzvpnVpnService`, `TunnelsManager`, the encrypted secret/profile stores, and `EzvpnNative` (the JNI binding — its package and name are fixed by the symbols in `libezvpn.so`). |
-| `tunnelcore` | Pure Kotlin, no Android dependency: IP/CIDR math (`IpPrefix`, `RouteMath.subtract` for the bypass on Android < 13, which has no `excludeRoute`), the profile model + editor validation, the `VpnService.Builder` plan (`TunnelPlan`), split-DNS rules (`SplitDns`, `DnsProxy`), and the core's JSON shapes. Unit-tested on the JVM. |
+| `tunnelcore` | Pure Kotlin, no Android dependency: IP/CIDR math (`IpPrefix`, `RouteMath`), the profile model + editor validation, the `VpnService.Builder` plan (`TunnelPlan`), split-DNS rules (`SplitDns`, `DnsProxy`), and the core's JSON shapes. Unit-tested on the JVM. |
 
 ## Requirements
 
 - JDK 17, Android SDK with platform 37 and build-tools 37 (the Gradle wrapper
   brings Gradle itself; AGP 9 with built-in Kotlin).
-- An Android 10+ (`minSdk` 29) 64-bit device: arm64-v8a or x86_64 (32-bit is
+- An Android 14+ (`minSdk` 34) 64-bit device: arm64-v8a or x86_64 (32-bit is
   not supported, per
   [Play's 64-bit requirement](https://developer.android.com/google/play/requirements/64-bit)).
   Development is done against an adb-connected device, since a `VpnService`

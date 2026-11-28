@@ -1,5 +1,5 @@
 // Pure-Kotlin/JVM library: everything about a tunnel that needs no Android API
-// (CIDR math, route subtraction, split-tunnel conflict check, profile model and
+// (CIDR math, the route plan, split-tunnel conflict check, profile model and
 // editor validation, FFI JSON shapes, snapshot decoding). Unit-tested on the
 // host JVM with `./gradlew :tunnelcore:test`, no device or emulator needed.
 plugins {

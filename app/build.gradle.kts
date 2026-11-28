@@ -85,7 +85,7 @@ android {
         // the class dev.flexaccess.ezvpn.EzvpnNative; the applicationId can
         // change, the package of that class cannot.
         applicationId = "dev.flexaccess.ezvpn"
-        minSdk = 29
+        minSdk = 34
         targetSdk = 37
         // The app's own version (gradle.properties), independent of the core pin.
         versionCode = providers.gradleProperty("ezvpn.versionCode").get().toInt()
