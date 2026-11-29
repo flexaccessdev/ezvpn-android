@@ -56,8 +56,8 @@ the core repo (tag + sha256 in `gradle.properties`) and unpacks the
 ANDROID_SERIAL=<serial> ./gradlew :app:installDebug   # debug install on that device
 ```
 
-Pin a newer core release with `scripts/bump-jnilibs.sh <tag>` (rewrites the
-tag, the sha256, and the app version in `gradle.properties`).
+Pin a newer core release with `scripts/bump-jnilibs.sh <tag>` (updates the
+core tag and SHA-256 in `gradle.properties`).
 
 CI (`.github/workflows/ci.yml`) checks the core pin, runs the tests, builds
 the instrumented-test APK, and uploads the debug APK of every push/PR as the
