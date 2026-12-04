@@ -18,7 +18,7 @@ EZVPN_LOCAL_JNILIBS=1 scripts/e2e.sh
 
 `scripts/e2e.sh --serve` runs no tests: it starts the same servers, installs
 the app with the run's key and a profile for each case (`ManualSetup`:
-`site`, `site split DNS`, `locked`), prints the addresses to try and the
+`site`, `site split DNS`, `locked`, `site wrong fingerprint`), prints the addresses to try and the
 `curl` commands that restart, pause and renumber the site server, and keeps
 everything up until interrupted.
 
@@ -34,14 +34,15 @@ port 53 — plus uv, curl and internet access.
 | Piece | Where |
 | --- | --- |
 | The app and the tests | the MBP's emulator, `emulator-5554`, through the MBP's adb server (`ANDROID_ADB_SERVER_PORT=15037`, see `../devtools/claude/android.md`) |
-| Two servers | this machine, as this user with an ambient `CAP_NET_ADMIN` for their TUN devices: the release binary of the pinned core tag (`ezvpn.releaseTag` in `gradle.properties`); a fresh identity each and one fresh client key |
+| Two servers | this machine, as this user with an ambient `CAP_NET_ADMIN` for their TUN devices: the release binary of the pinned core tag (`ezvpn.releaseTag` in `gradle.properties`); a fresh iroh identity and auth key each (the tests pin the auth keys' `SHA384:` fingerprints), and one fresh client key |
 | The fixture site and the control endpoint | `scripts/e2e/control.py`, on the `site` server's tunnel addresses: serves `scripts/e2e/fixtures`, restarts and renumbers `site`, and serves the logs |
 | The DNS responder | `scripts/e2e/dns.py` (root, for port 53) on `site`'s tunnel address |
 
 The servers and the app speak one protocol version and keep no backward
 compatibility, so the servers are the release of the tag the app's libezvpn
 comes from (`ezvpn-linux-<arch>`), and `flexaccess-keys` at the tag that
-release's `Cargo.toml` names. Each is downloaded once per tag into
+release's `Cargo.lock` pins (ezvpn takes the key format through
+flexaccess-iroh). Each is downloaded once per tag into
 `build/e2e/releases` and checked against the sha256 digest GitHub reports for
 the asset. With `EZVPN_LOCAL_JNILIBS=1` the app links the local core build, so
 the server is built from the sibling `../ezvpn` working tree instead (into
@@ -57,7 +58,7 @@ answers there came through the tunnel.
 | Server | Networks | Role |
 | --- | --- | --- |
 | `site` | `10.231.1.0/24` + `fd7a:e2e:1::/64`, the server at `.1` / `::1`; renumbered: `10.231.2.0/24` + `fd7a:e2e:2::/64` | Authorizes the client key. Carries the site, the control endpoint, and the responder for `e2e.ezvpn.test`. |
-| `locked` | `10.231.3.0/24` | Authorizes another key: the client is refused. |
+| `locked` | `10.231.3.0/24` | Authorizes another key: the client is refused. Its key fingerprint, pinned for `site`, is the wrong one. |
 
 The control endpoint's `restart`, `renumber` and `pause/<seconds>` answer
 first and act half a second later, since the test asks through the very tunnel
@@ -81,7 +82,11 @@ a plain `./gradlew connectedAndroidTest` passes without servers.
   resolvers without the responder hearing of it;
 - DNS servers without match domains answer every name;
 - a server that does not authorize the key ends the connect with an
-  authentication error.
+  authentication error, and logs the key by the fingerprint the app shows;
+- a server that cannot prove the key the profile pins (the site, pinned to
+  the locked server's fingerprint) ends the connect with *server key not
+  proven* before the client key is sent, and the server logs that the client
+  rejected its proof.
 
 `ReconnectE2eTest`, a lost session:
 - a restarted server is reconnected in place: *Reconnecting…* with the
@@ -96,8 +101,10 @@ a plain `./gradlew connectedAndroidTest` passes without servers.
   connect works once the server is back.
 
 `ScreensE2eTest`, the screens (Compose test rule):
-- add a profile in the editor, connect from its detail screen, see it
-  connected with its routes and connection path, disconnect;
+- add a profile in the editor (the picked key shown by its fingerprint, a
+  malformed server key fingerprint refused on save), connect from its detail
+  screen, see it connected with its routes and connection path, disconnect;
+- the key list shows each key's fingerprint and copies the whole public key;
 - the list's switch connects and disconnects;
 - the QUIC address discovery switch is off-limits without custom relays and
   saves off with one.

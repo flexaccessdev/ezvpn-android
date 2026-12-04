@@ -34,9 +34,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.flexaccess.ezvpn.AuthKey
 import dev.flexaccess.ezvpn.AuthKeyStore
@@ -45,10 +45,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The auth-key manager: the app's shared, named ed25519 keys, with generate,
- * import (paste a secret from another device), rename, copy, and delete.
- * Public keys show unmasked (they are not secrets); secrets never render —
- * export copies straight to the clipboard, behind a confirmation.
+ * The auth-key manager: the app's shared, named ML-DSA-87 keys, with generate,
+ * import (paste a secret from another device), rename, copy, share, and
+ * delete. A public key (about 3.5 KB) shows as its fingerprint and leaves by
+ * copy or share; secrets never render — export copies straight to the
+ * clipboard, behind a confirmation.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,6 +104,7 @@ fun KeysScreen(keys: List<AuthKeyStore.Key>, store: AuthKeyStore, onBack: () -> 
                     KeyRow(
                         key,
                         onCopyPublic = { Clipboard.copy(context, "ezvpn public key", key.publicKey) },
+                        onSharePublic = { ShareText.send(context, "ezvpn public key: ${key.name}", key.publicKey) },
                         onCopySecret = { dialog = KeyDialog.Export(key) },
                         onRename = { dialog = KeyDialog.Rename(key) },
                         onDelete = { dialog = KeyDialog.Delete(key) },
@@ -195,6 +197,7 @@ private sealed interface KeyDialog {
 private fun KeyRow(
     key: AuthKeyStore.Key,
     onCopyPublic: () -> Unit,
+    onSharePublic: () -> Unit,
     onCopySecret: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
@@ -204,18 +207,20 @@ private fun KeyRow(
         Column(Modifier.weight(1f)) {
             Text(key.name, style = MaterialTheme.typography.bodyLarge)
             Text(
-                key.publicKey,
+                key.fingerprint,
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                // 71 characters, wrapped over as many lines as it takes and
+                // never cut, so it can be compared with the server's log.
+                modifier = Modifier.testTag("keyFingerprint:${key.name}"),
             )
         }
         Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Actions for ${key.name}") }
+            IconButton(onClick = { menu = true }, modifier = Modifier.testTag("keyActions:${key.name}")) { Icon(Icons.Default.MoreVert, contentDescription = "Actions for ${key.name}") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Copy public key") }, onClick = { menu = false; onCopyPublic() })
+                DropdownMenuItem(text = { Text("Copy public key") }, onClick = { menu = false; onCopyPublic() }, modifier = Modifier.testTag("copyPublicKey"))
+                DropdownMenuItem(text = { Text("Share public key…") }, onClick = { menu = false; onSharePublic() }, modifier = Modifier.testTag("sharePublicKey"))
                 DropdownMenuItem(text = { Text("Copy secret key…") }, onClick = { menu = false; onCopySecret() })
                 DropdownMenuItem(text = { Text("Rename…") }, onClick = { menu = false; onRename() })
                 DropdownMenuItem(text = { Text("Delete…", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete() })
@@ -266,7 +271,7 @@ private fun ImportDialog(onDismiss: () -> Unit, onConfirm: (String, String) -> U
                 OutlinedTextField(
                     value = secret,
                     onValueChange = { secret = it },
-                    label = { Text("ed25519-sec:…") },
+                    label = { Text("mldsa87-sec:…") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),

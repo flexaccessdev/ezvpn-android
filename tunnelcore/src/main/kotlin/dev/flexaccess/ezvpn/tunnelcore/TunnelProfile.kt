@@ -7,8 +7,8 @@ import java.util.UUID
 /**
  * One saved VPN profile: the connection parameters plus a stable identity and
  * a display name. The app persists the list as JSON in its private storage;
- * this is the pure, testable payload. No secret is here: the client's ed25519
- * auth key and the optional relay bearer token live in the encrypted secret
+ * this is the pure, testable payload. No secret is here: the client's
+ * ML-DSA-87 auth key and the optional relay bearer token live in the encrypted secret
  * store, keyed by profile id (see the app's `ProfileStore`). `authKeyId`
  * names which entry of the app's shared key list the secret came from, which
  * is not itself sensitive.
@@ -21,6 +21,12 @@ data class TunnelProfile(
     /** Display name; unique per app (case-insensitively). */
     val name: String,
     val serverNodeId: String,
+    /**
+     * Fingerprint of the server's authentication key (`SHA384:…`), which the
+     * server must prove on every connection before the client sends anything
+     * else (see [KeyFingerprint]).
+     */
+    val serverFingerprint: String,
     /** Which key from the app's shared auth-key list this profile authenticates with. */
     val authKeyId: String,
     val relayUrls: List<String> = emptyList(),
@@ -48,6 +54,7 @@ data class TunnelProfile(
         put(KEY_ID, id.toString())
         put(KEY_NAME, name)
         put(KEY_SERVER_NODE_ID, serverNodeId)
+        put(KEY_SERVER_FINGERPRINT, serverFingerprint)
         put(KEY_AUTH_KEY_ID, authKeyId)
         put(KEY_RELAY_URLS, JSONArray(relayUrls))
         put(KEY_RELAY_QUIC_ADDR_DISCOVERY, relayQuicAddrDiscovery)
@@ -61,6 +68,7 @@ data class TunnelProfile(
         const val KEY_ID = "profile_id"
         const val KEY_NAME = "name"
         const val KEY_SERVER_NODE_ID = "server_node_id"
+        const val KEY_SERVER_FINGERPRINT = "server_fingerprint"
         const val KEY_AUTH_KEY_ID = "auth_key_id"
         const val KEY_RELAY_URLS = "relay_urls"
         const val KEY_RELAY_QUIC_ADDR_DISCOVERY = "relay_quic_addr_discovery"
@@ -76,6 +84,7 @@ data class TunnelProfile(
                 id = id,
                 name = obj.optString(KEY_NAME, "Unnamed"),
                 serverNodeId = obj.optString(KEY_SERVER_NODE_ID, ""),
+                serverFingerprint = obj.optString(KEY_SERVER_FINGERPRINT, ""),
                 authKeyId = obj.optString(KEY_AUTH_KEY_ID, ""),
                 relayUrls = obj.optJSONArray(KEY_RELAY_URLS).toStringList(),
                 relayQuicAddrDiscovery = obj.optBoolean(KEY_RELAY_QUIC_ADDR_DISCOVERY, true),

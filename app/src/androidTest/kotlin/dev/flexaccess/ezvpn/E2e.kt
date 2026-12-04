@@ -14,7 +14,8 @@ import java.util.UUID
 /**
  * What scripts/e2e.sh hands the end-to-end tests, and what they share.
  *
- * The script runs two ezvpn servers on its machine and passes their ids in:
+ * The script runs two ezvpn servers on its machine and passes their ids and
+ * the fingerprints of their auth keys in:
  *  - [SITE] is dual-stack, at [SITE_IP] / [SITE_IP6] on its own tunnel. Those
  *    addresses carry the fixture site at [sitePort], a control endpoint at
  *    [controlPort] that restarts and renumbers the server, and a DNS
@@ -55,6 +56,8 @@ object E2e {
 
     val siteNodeId: String get() = args.getString("siteNodeId")!!
     val lockedNodeId: String get() = args.getString("lockedNodeId")!!
+    val siteFingerprint: String get() = args.getString("siteFingerprint")!!
+    val lockedFingerprint: String get() = args.getString("lockedFingerprint")!!
     val authKey: String get() = args.getString("authKey")!!
     val sitePort: Int get() = args.getString("sitePort")!!.toInt()
     val controlPort: Int get() = args.getString("controlPort")!!.toInt()
@@ -63,7 +66,7 @@ object E2e {
 
     fun assumeServers() = assumeTrue(
         "scripts/e2e.sh passes the servers",
-        listOf("siteNodeId", "lockedNodeId", "authKey", "sitePort", "controlPort").all { args.getString(it) != null },
+        listOf("siteNodeId", "lockedNodeId", "siteFingerprint", "lockedFingerprint", "authKey", "sitePort", "controlPort").all { args.getString(it) != null },
     )
 
     /**
@@ -97,17 +100,22 @@ object E2e {
         return ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes().decodeToString() }
     }
 
-    /** A saved profile for one of the script's servers. */
+    /**
+     * A saved profile for one of the script's servers, pinning that server's
+     * key unless [serverFingerprint] says otherwise.
+     */
     fun addProfile(
         server: String,
         key: AuthKeyStore.Key,
         dnsServers: List<String> = emptyList(),
         dnsMatchDomains: List<String> = emptyList(),
         name: String = server,
+        serverFingerprint: String = if (server == SITE) siteFingerprint else lockedFingerprint,
     ): TunnelProfile {
         val profile = TunnelProfile(
             name = name,
             serverNodeId = if (server == SITE) siteNodeId else lockedNodeId,
+            serverFingerprint = serverFingerprint,
             authKeyId = key.id,
             dnsServers = dnsServers,
             dnsMatchDomains = dnsMatchDomains,

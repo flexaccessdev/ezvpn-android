@@ -10,6 +10,7 @@ import java.util.UUID
 data class TunnelProfileForm(
     val name: String = "",
     val serverNodeId: String = "",
+    val serverFingerprint: String = "",
     /** The picked entry of the shared auth-key list; empty until the user picks one. */
     val authKeyId: String = "",
     val relayUrls: String = "",
@@ -21,7 +22,8 @@ data class TunnelProfileForm(
     val dnsMatchDomains: String = "",
 ) {
     val hasRequiredFields: Boolean
-        get() = name.isNotBlank() && serverNodeId.isNotBlank() && authKeyId.isNotBlank()
+        get() = name.isNotBlank() && serverNodeId.isNotBlank() && serverFingerprint.isNotBlank() &&
+            authKeyId.isNotBlank()
 
     /**
      * Validate the editor fields and separate the non-secret profile from the
@@ -31,6 +33,7 @@ data class TunnelProfileForm(
      */
     fun makeSubmission(id: UUID): TunnelProfileSubmission {
         if (!hasRequiredFields) throw TunnelProfileFormException.MissingRequiredFields
+        KeyFingerprint.validationError(serverFingerprint)?.let { throw TunnelProfileFormException.InvalidServerFingerprint(it) }
 
         val dnsServerList = splitCsv(dnsServers)
         val dnsMatchDomainList = splitCsv(dnsMatchDomains)
@@ -65,6 +68,7 @@ data class TunnelProfileForm(
                 id = id,
                 name = name.trim(),
                 serverNodeId = serverNodeId.trim(),
+                serverFingerprint = serverFingerprint.trim(),
                 authKeyId = authKeyId.trim(),
                 relayUrls = relayUrlList,
                 relayQuicAddrDiscovery = relayQuicAddrDiscovery,
@@ -83,6 +87,7 @@ data class TunnelProfileForm(
         fun from(profile: TunnelProfile, relayAuthToken: String = ""): TunnelProfileForm = TunnelProfileForm(
             name = profile.name,
             serverNodeId = profile.serverNodeId,
+            serverFingerprint = profile.serverFingerprint,
             authKeyId = profile.authKeyId,
             relayUrls = profile.relayUrls.joinToString(", "),
             relayAuthToken = relayAuthToken,
@@ -107,8 +112,9 @@ data class TunnelProfileSubmission(
 
 sealed class TunnelProfileFormException(message: String) : Exception(message) {
     object MissingRequiredFields :
-        TunnelProfileFormException("Name, server node id, and auth key are required.")
+        TunnelProfileFormException("Name, server node id, server key fingerprint, and auth key are required.")
 
+    class InvalidServerFingerprint(message: String) : TunnelProfileFormException(message)
     class InvalidDns(message: String) : TunnelProfileFormException(message)
     class InvalidRoute(message: String) : TunnelProfileFormException(message)
     object RelayTokenWithoutRelays :

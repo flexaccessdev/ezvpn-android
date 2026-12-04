@@ -14,8 +14,10 @@ import org.junit.runner.RunWith
  * Not a test: `scripts/e2e.sh --serve` runs it to leave the app set up for
  * trying by hand against the e2e servers, disconnected. The VPN consent
  * granted, the run's key, and a profile for each case: `site`, `site split
- * DNS` (match domain [DNS_ZONE], resolved by the responder on the site), and
- * `locked` (refused). Skipped unless the script asks for it.
+ * DNS` (match domain [DNS_ZONE], resolved by the responder on the site),
+ * `locked` (refuses the key), and `site wrong fingerprint` (pins the locked
+ * server's key, so the site cannot prove it). Skipped unless the script asks
+ * for it.
  */
 @RunWith(AndroidJUnit4::class)
 class ManualSetup {
@@ -27,5 +29,6 @@ class ManualSetup {
         E2e.addProfile(SITE, key)
         E2e.addProfile(SITE, key, dnsServers = listOf(SITE_IP), dnsMatchDomains = listOf(DNS_ZONE), name = "$SITE split DNS")
         E2e.addProfile(LOCKED, key)
+        E2e.addProfile(SITE, key, name = "$SITE wrong fingerprint", serverFingerprint = E2e.lockedFingerprint)
     }
 }

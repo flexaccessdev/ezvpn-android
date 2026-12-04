@@ -8,12 +8,13 @@
 #      once per tag into build/e2e/releases and checked against the sha256
 #      digest GitHub reports for the asset — client and server speak one
 #      protocol version and keep no backward compatibility. flexaccess-keys
-#      comes the same way, at the tag that release's Cargo.toml names. With
+#      comes the same way, at the tag that release's Cargo.lock pins. With
 #      EZVPN_LOCAL_JNILIBS=1 the app links the local core build instead
 #      (scripts/run-device.sh), so the servers are built from the sibling
 #      ../ezvpn working tree;
 #   2. two servers start here (site, dual-stack; locked, which authorizes
-#      another key), each with a fresh identity, and one fresh client key. A
+#      another key), each with a fresh identity and auth key, and one fresh
+#      client key. A
 #      server needs a TUN device: it runs as this user with CAP_NET_ADMIN in
 #      its ambient set (sudo setpriv), which the `ip` commands it runs to
 #      configure the device inherit, rather than as root;
@@ -23,7 +24,8 @@
 #      (scripts/e2e/dns.py, under sudo for port 53): the emulator cannot see
 #      this machine, so what answers there came through the tunnel;
 #   4. the instrumented tests (app/src/androidTest) install and run on the
-#      device, given the servers' node ids, the client key and the ports.
+#      device, given the servers' node ids and key fingerprints, the client
+#      key and the ports.
 #      The emulator finds the servers through iroh's n0 discovery and default
 #      relays, as a real client would;
 #   5. everything stops, whatever happened; the run's logs stay in
@@ -64,7 +66,7 @@ info() { echo "== $*"; }
 die() { echo "e2e: error: $*" >&2; exit 1; }
 
 case "${1:-}" in
-  -h|--help) sed -n '2,41p' "${BASH_SOURCE[0]}"; exit 0 ;;
+  -h|--help) sed -n '2,44p' "${BASH_SOURCE[0]}"; exit 0 ;;
 esac
 serve=0
 if [ "${1:-}" = --serve ]; then
@@ -125,8 +127,9 @@ print(assets[0].get("digest") or "" if assets else "")' "$asset") ||
   mv "$tmp" "$dest"
 }
 
-# The flexaccess-keys tag an ezvpn Cargo.toml (on stdin) depends on.
-keys_tag_of() { sed -n 's/^flexaccess-keys = .*tag = "\([^"]*\)".*/\1/p'; }
+# The flexaccess-keys tag an ezvpn Cargo.lock (on stdin) pins: ezvpn takes
+# the key format through flexaccess-iroh, so the lock is what names it.
+keys_tag_of() { sed -n 's|^source = "git+https://github.com/flexaccessdev/flexaccess-keys?tag=\([^#"]*\)#.*|\1|p' | head -n 1; }
 
 if [ "${EZVPN_LOCAL_JNILIBS:-}" = 1 ]; then
   command -v cargo >/dev/null || die 'cargo not found (needed to build the local server)'
@@ -134,16 +137,16 @@ if [ "${EZVPN_LOCAL_JNILIBS:-}" = 1 ]; then
   CARGO_TARGET_DIR=$WORK/cargo-target cargo install --locked --quiet \
     --path "$SIBLING" --bin ezvpn --root "$TOOLS_ROOT" --force
   built=$TOOLS_ROOT/bin/ezvpn
-  keys_tag=$(keys_tag_of <"$SIBLING/Cargo.toml")
+  keys_tag=$(keys_tag_of <"$SIBLING/Cargo.lock")
 else
   tag=$(sed -n 's/^ezvpn\.releaseTag=//p' gradle.properties)
   [ -n "$tag" ] || die 'no ezvpn.releaseTag in gradle.properties'
   built=$RELEASES_ROOT/ezvpn-$tag/ezvpn
   download_release_binary flexaccessdev/ezvpn "$tag" "ezvpn-$platform" "$built"
-  keys_tag=$(curl -fsSL "https://raw.githubusercontent.com/flexaccessdev/ezvpn/$tag/Cargo.toml" |
-    keys_tag_of) || die "could not read Cargo.toml at ezvpn $tag"
+  keys_tag=$(curl -fsSL "https://raw.githubusercontent.com/flexaccessdev/ezvpn/$tag/Cargo.lock" |
+    keys_tag_of) || die "could not read Cargo.lock at ezvpn $tag"
 fi
-[ -n "$keys_tag" ] || die 'could not find the flexaccess-keys tag in the ezvpn Cargo.toml'
+[ -n "$keys_tag" ] || die 'could not find the flexaccess-keys tag in the ezvpn Cargo.lock'
 keys=$RELEASES_ROOT/flexaccess-keys-$keys_tag/flexaccess-keys
 download_release_binary flexaccessdev/flexaccess-keys "$keys_tag" "flexaccess-keys-$platform" "$keys"
 
@@ -151,7 +154,7 @@ json_field() { uv run --no-project python -c 'import json, sys; print(json.load(
 
 # --- servers, site and DNS ---------------------------------------------------
 #
-# Two servers, each with its own identity and runtime directory:
+# Two servers, each with its own identity, auth key and runtime directory:
 #   - site: dual-stack, authorizing the client key. Its tunnel addresses
 #     carry the fixture site, the control endpoint and the DNS responder; its
 #     alt config (same identity, other networks) is what renumber restarts it
@@ -169,12 +172,19 @@ client=$("$keys" generate-auth-key --json ezvpn-android-e2e)
 client_secret=$(json_field private_key <<<"$client")
 json_field authorized_key <<<"$client" >"$RUN/site.authorized_keys"
 "$keys" generate-auth-key --json someone-else | json_field authorized_key >"$RUN/locked.authorized_keys"
+# The iroh identity (<server>.key) locates a server; its auth key
+# (<server>.auth.key) is what it proves on every connection, and the client
+# pins that key's fingerprint.
 for server in site locked; do
   "$ezvpn" generate-server-key -o "$RUN/$server.key" >/dev/null 2>&1
+  "$keys" generate-auth-key "ezvpn-android-e2e $server" -o "$RUN/$server.auth.key" >/dev/null
 done
 node_id() { "$ezvpn" show-server-id -s "$RUN/$1.key" --json 2>/dev/null | json_field endpoint_id; }
+fingerprint() { "$keys" show-auth-key --private-key-file "$RUN/$1.auth.key" --fingerprint; }
 site_node_id=$(node_id site)
 locked_node_id=$(node_id locked)
+site_fingerprint=$(fingerprint site)
+locked_fingerprint=$(fingerprint locked)
 
 # server_config <file> <key name> <network> [network6]
 server_config() {
@@ -184,6 +194,7 @@ server_config() {
     echo "network = \"$3\""
     [ -z "${4:-}" ] || echo "network6 = \"$4\""
     echo '[auth]'
+    echo "auth_key_file = \"$RUN/$2.auth.key\""
     echo "authorized_keys_file = \"$RUN/$2.authorized_keys\""
     echo '[iroh]'
     echo "secret_file = \"$RUN/$2.key\""
@@ -271,8 +282,8 @@ if [ "$ready" != 1 ]; then
   tail -n 20 "${logs[@]}" >&2
   exit 1
 fi
-echo "   site   $site_node_id, http://$SITE_IP:$site_port, control on $control_port"
-echo "   locked $locked_node_id"
+echo "   site   $site_node_id ($site_fingerprint), http://$SITE_IP:$site_port, control on $control_port"
+echo "   locked $locked_node_id ($locked_fingerprint)"
 
 # --- serve: set the app up for trying by hand ------------------------------------
 
@@ -285,6 +296,8 @@ if [ "$serve" = 1 ]; then
     -e manualSetup true \
     -e siteNodeId "$site_node_id" \
     -e lockedNodeId "$locked_node_id" \
+    -e siteFingerprint "$site_fingerprint" \
+    -e lockedFingerprint "$locked_fingerprint" \
     -e authKey "$client_secret" \
     -e sitePort "$site_port" \
     -e controlPort "$control_port" \
@@ -298,10 +311,12 @@ if [ "$serve" = 1 ]; then
   control="http://$SITE_IP:$control_port"
   cat <<EOT
 
-The app on $ANDROID_SERIAL has three profiles (VPN consent already granted):
-  site             the dual-stack server
-  site split DNS   the same, resolving *.$DNS_ZONE through the tunnel
-  locked           a server that refuses this key
+The app on $ANDROID_SERIAL has four profiles (VPN consent already granted):
+  site                    the dual-stack server
+  site split DNS          the same, resolving *.$DNS_ZONE through the tunnel
+  locked                  a server that refuses this key
+  site wrong fingerprint  the site, pinning the locked server's key: refused
+                          before this device sends its key
 
 Connected to site, the emulator's browser reaches:
   http://$SITE_IP:$site_port/   http://[$SITE_IP6]:$site_port/   (and /page2.html)
@@ -330,6 +345,8 @@ status=0
 ./gradlew :app:connectedDebugAndroidTest --console=plain \
   "$arg.siteNodeId=$site_node_id" \
   "$arg.lockedNodeId=$locked_node_id" \
+  "$arg.siteFingerprint=$site_fingerprint" \
+  "$arg.lockedFingerprint=$locked_fingerprint" \
   "$arg.authKey=$client_secret" \
   "$arg.sitePort=$site_port" \
   "$arg.controlPort=$control_port" \
