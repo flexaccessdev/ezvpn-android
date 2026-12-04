@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -89,9 +90,12 @@ fun TunnelEditScreen(
     // save scrolls back into view: the form-wide error sits below the fold.
     var fingerprintError by rememberSaveable { mutableStateOf<String?>(null) }
     val fingerprintInView = remember { BringIntoViewRequester() }
+    // Counts failed saves, so each one scrolls (a second save with the same
+    // error leaves the message as it was), and not across recreation.
+    var fingerprintFailures by remember { mutableIntStateOf(0) }
     // Once the error is composed, so its line is part of what comes into view.
-    LaunchedEffect(fingerprintError) {
-        if (fingerprintError != null) fingerprintInView.bringIntoView()
+    LaunchedEffect(fingerprintFailures) {
+        if (fingerprintFailures > 0) fingerprintInView.bringIntoView()
     }
     val selectedKey = keys.firstOrNull { it.id == form.authKeyId }
     // The profile keeps its own copy of the secret, so a key deleted from the
@@ -125,6 +129,7 @@ fun TunnelEditScreen(
             onDone()
         } catch (e: TunnelProfileFormException.InvalidServerFingerprint) {
             fingerprintError = e.message
+            fingerprintFailures++
         } catch (e: TunnelProfileFormException) {
             error = e.message
         } catch (e: TunnelsManagerException) {
