@@ -45,7 +45,7 @@ class TunnelProfileFormTest {
 
     @Test
     fun rejectsBadServerFingerprints() {
-        for (bad in listOf("abc", "SHA256:abc", "SHA384:", "SHA384:!!!", "SHA384:AAAA", "${'$'}{valid.serverFingerprint.trim()}AAAA")) {
+        for (bad in listOf("abc", "SHA256:abc", "SHA384:", "SHA384:!!!", "SHA384:AAAA", "${valid.serverFingerprint.trim()}AAAA")) {
             assertThrows(bad, TunnelProfileFormException.InvalidServerFingerprint::class.java) {
                 valid.copy(serverFingerprint = bad).makeSubmission(id)
             }

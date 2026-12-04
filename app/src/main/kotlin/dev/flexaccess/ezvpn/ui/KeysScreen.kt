@@ -37,7 +37,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.flexaccess.ezvpn.AuthKey
 import dev.flexaccess.ezvpn.AuthKeyStore
@@ -212,10 +211,8 @@ private fun KeyRow(
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                // 71 characters: wrapped rather than cut, so it can be
-                // compared with the server's log.
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                // 71 characters, wrapped over as many lines as it takes and
+                // never cut, so it can be compared with the server's log.
                 modifier = Modifier.testTag("keyFingerprint:${key.name}"),
             )
         }

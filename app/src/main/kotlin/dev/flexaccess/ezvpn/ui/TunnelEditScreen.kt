@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -82,6 +85,14 @@ fun TunnelEditScreen(
         }
     }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
+    // A malformed fingerprint is reported on its own field, which a failed
+    // save scrolls back into view: the form-wide error sits below the fold.
+    var fingerprintError by rememberSaveable { mutableStateOf<String?>(null) }
+    val fingerprintInView = remember { BringIntoViewRequester() }
+    // Once the error is composed, so its line is part of what comes into view.
+    LaunchedEffect(fingerprintError) {
+        if (fingerprintError != null) fingerprintInView.bringIntoView()
+    }
     val selectedKey = keys.firstOrNull { it.id == form.authKeyId }
     // The profile keeps its own copy of the secret, so a key deleted from the
     // list still connects — but there is nothing to preselect and nothing to
@@ -94,6 +105,7 @@ fun TunnelEditScreen(
 
     fun save() {
         error = null
+        fingerprintError = null
         val id = profile?.id ?: UUID.randomUUID()
         try {
             val submission = form.makeSubmission(id)
@@ -111,6 +123,8 @@ fun TunnelEditScreen(
                 manager.modify(submission.profile, key.secret, submission.relayAuthToken)
             }
             onDone()
+        } catch (e: TunnelProfileFormException.InvalidServerFingerprint) {
+            fingerprintError = e.message
         } catch (e: TunnelProfileFormException) {
             error = e.message
         } catch (e: TunnelsManagerException) {
@@ -143,15 +157,21 @@ fun TunnelEditScreen(
             Field(
                 "Server key fingerprint",
                 form.serverFingerprint,
-                { form = form.copy(serverFingerprint = it) },
+                {
+                    form = form.copy(serverFingerprint = it)
+                    fingerprintError = null
+                },
                 tag = "serverFingerprint",
                 hint = "SHA384:…",
                 monospace = true,
+                error = fingerprintError,
+                modifier = Modifier.bringIntoViewRequester(fingerprintInView),
             )
             Footnote(
-                "The fingerprint of the server's key, which the server proves on every connection before " +
-                    "this device sends it anything. The server logs it at startup; the operator can also print it " +
-                    "with flexaccess-keys show-auth-key --fingerprint.",
+                "The fingerprint of the server's key. On every connection this device checks that the server " +
+                    "proves that key before it sends its own public key and authentication proof. The server logs " +
+                    "it at startup; the operator can also print it with flexaccess-keys show-auth-key " +
+                    "--private-key-file <server-auth-key-file> --fingerprint.",
             )
             KeyPicker(keys, selectedKey, onPick = { form = form.copy(authKeyId = it.id) })
             selectedKey?.let {
@@ -233,6 +253,8 @@ private fun Field(
     secret: Boolean = false,
     capitalize: Boolean = false,
     enabled: Boolean = true,
+    error: String? = null,
+    modifier: Modifier = Modifier,
 ) {
     OutlinedTextField(
         value = value,
@@ -241,6 +263,8 @@ private fun Field(
         placeholder = hint?.let { { Text(it) } },
         singleLine = true,
         enabled = enabled,
+        isError = error != null,
+        supportingText = error?.let { { Text(it, modifier = Modifier.testTag("${tag}Error")) } },
         visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         keyboardOptions = KeyboardOptions(
             keyboardType = if (secret) KeyboardType.Password else if (monospace) KeyboardType.Ascii else KeyboardType.Text,
@@ -248,7 +272,7 @@ private fun Field(
             autoCorrectEnabled = false,
         ),
         textStyle = if (monospace) MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyLarge,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag(tag),
+        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp).testTag(tag),
     )
 }
 

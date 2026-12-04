@@ -64,9 +64,16 @@ class ScreensE2eTest {
         // The server key fingerprint is required, and checked on save.
         compose.onNodeWithTag("save").assertIsNotEnabled()
         compose.onNodeWithTag("serverFingerprint").performScrollTo().performTextInput("SHA384:nope")
+        // Saved from further down the form, the error shows on the field,
+        // scrolled back into view, and goes away with an edit.
+        compose.onNodeWithTag("dnsMatchDomains").performScrollTo()
         compose.onNodeWithTag("save").assertIsEnabled().performClick()
-        compose.onNodeWithTag("formError").performScrollTo().assertTextEquals("The server key fingerprint is too short")
-        compose.onNodeWithTag("serverFingerprint").performScrollTo().performTextReplacement(E2e.siteFingerprint)
+        compose.onNodeWithTag("serverFingerprintError", useUnmergedTree = true).assertTextEquals("The server key fingerprint is too short")
+        // On screen: a node scrolled out of the form's viewport has empty bounds.
+        val shown = compose.onNodeWithTag("serverFingerprintError", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+        assertTrue("the error is off screen: $shown", shown.height > 0f)
+        compose.onNodeWithTag("serverFingerprint").performTextReplacement(E2e.siteFingerprint)
+        compose.onNodeWithTag("serverFingerprintError", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("save").performClick()
 
         waitForTag("profile:$SITE")
