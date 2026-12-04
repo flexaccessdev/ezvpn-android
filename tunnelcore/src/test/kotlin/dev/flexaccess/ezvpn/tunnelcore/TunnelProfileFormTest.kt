@@ -12,6 +12,7 @@ class TunnelProfileFormTest {
     private val valid = TunnelProfileForm(
         name = " Home ",
         serverNodeId = "node ",
+        serverFingerprint = " SHA384:xCeHhaxIuH5m0c4vz7L4xxwXG2voL4HPXCZrwud7Vkl97H1LYSsBE9QBfkqZS0Ua\n",
         authKeyId = "k1",
         relayUrls = "https://a.example/, https://b.example/",
         relayAuthToken = " tok ",
@@ -25,6 +26,7 @@ class TunnelProfileFormTest {
         val s = valid.makeSubmission(id)
         assertEquals("Home", s.profile.name)
         assertEquals("node", s.profile.serverNodeId)
+        assertEquals("SHA384:xCeHhaxIuH5m0c4vz7L4xxwXG2voL4HPXCZrwud7Vkl97H1LYSsBE9QBfkqZS0Ua", s.profile.serverFingerprint)
         assertEquals(listOf("https://a.example/", "https://b.example/"), s.profile.relayUrls)
         assertEquals(listOf("10.0.0.0/8", "172.16.0.0/12"), s.profile.routes)
         assertEquals(listOf("fd00::/8"), s.profile.routes6)
@@ -37,6 +39,16 @@ class TunnelProfileFormTest {
         assertTrue(!TunnelProfileForm().hasRequiredFields)
         assertThrows(TunnelProfileFormException.MissingRequiredFields::class.java) {
             valid.copy(authKeyId = "").makeSubmission(id)
+        }
+        assertTrue(!valid.copy(serverFingerprint = " ").hasRequiredFields)
+    }
+
+    @Test
+    fun rejectsBadServerFingerprints() {
+        for (bad in listOf("abc", "SHA256:abc", "SHA384:", "SHA384:!!!", "SHA384:AAAA", "${'$'}{valid.serverFingerprint.trim()}AAAA")) {
+            assertThrows(bad, TunnelProfileFormException.InvalidServerFingerprint::class.java) {
+                valid.copy(serverFingerprint = bad).makeSubmission(id)
+            }
         }
     }
 

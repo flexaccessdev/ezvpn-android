@@ -11,6 +11,7 @@ class TunnelPlanTest {
     private val profile = TunnelProfile(
         name = "home",
         serverNodeId = "abc",
+        serverFingerprint = "SHA384:xCeHhaxIuH5m0c4vz7L4xxwXG2voL4HPXCZrwud7Vkl97H1LYSsBE9QBfkqZS0Ua",
         authKeyId = "k1",
         relayUrls = listOf("https://relay.example/"),
         routes = listOf("10.0.0.0/8"),
@@ -26,9 +27,10 @@ class TunnelPlanTest {
 
     @Test
     fun configJsonShape() {
-        val json = JSONObject(TunnelConfigJson.build(profile, "ed25519-sec:xyz", "tok"))
+        val json = JSONObject(TunnelConfigJson.build(profile, "mldsa87-sec:xyz", "tok"))
         assertEquals("abc", json.getString("server_node_id"))
-        assertEquals("ed25519-sec:xyz", json.getString("auth_key"))
+        assertEquals("SHA384:xCeHhaxIuH5m0c4vz7L4xxwXG2voL4HPXCZrwud7Vkl97H1LYSsBE9QBfkqZS0Ua", json.getString("server_fingerprint"))
+        assertEquals("mldsa87-sec:xyz", json.getString("auth_key"))
         assertEquals("tok", json.getString("relay_auth_token"))
         assertEquals("10.0.0.0/8", json.getJSONArray("routes").getString(0))
         assertEquals("fd00::/8", json.getJSONArray("routes6").getString(0))

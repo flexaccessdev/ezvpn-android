@@ -29,6 +29,7 @@ object TunnelConfigJson {
     ): String =
         JSONObject().apply {
             put("server_node_id", profile.serverNodeId)
+            put("server_fingerprint", profile.serverFingerprint)
             put("auth_key", authKey)
             put("relay_urls", JSONArray(profile.relayUrls))
             put("routes", JSONArray(profile.routes))

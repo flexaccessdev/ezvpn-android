@@ -1,5 +1,6 @@
 package dev.flexaccess.ezvpn
 
+import dev.flexaccess.ezvpn.tunnelcore.KeyFingerprint
 import dev.flexaccess.ezvpn.tunnelcore.NameResult
 import dev.flexaccess.ezvpn.tunnelcore.TunnelNameError
 import dev.flexaccess.ezvpn.tunnelcore.TunnelNames
@@ -23,8 +24,11 @@ import java.util.UUID
  * is what the service resolves (see [ProfileStore]).
  */
 class AuthKeyStore(private val secrets: SecretStore) {
-    /** One named keypair. `publicKey` is derived, not persisted. */
-    data class Key(val id: String, val name: String, val secret: String, val publicKey: String)
+    /** One named keypair. `publicKey` and `fingerprint` are derived, not persisted. */
+    data class Key(val id: String, val name: String, val secret: String, val publicKey: String) {
+        /** The public key's `SHA384:` fingerprint: what the screens show for it. */
+        val fingerprint: String = KeyFingerprint.ofPublicKey(publicKey).orEmpty()
+    }
 
     private val _keys = MutableStateFlow<List<Key>>(emptyList())
     val keys: StateFlow<List<Key>> = _keys.asStateFlow()
@@ -82,7 +86,7 @@ class AuthKeyStore(private val secrets: SecretStore) {
         }
         val secret = rawSecret.trim()
         val publicKey = AuthKey.publicKey(secret)
-            ?: return Result.failure(AuthKeyStoreException("Not a valid secret key (expected ed25519-sec:…)."))
+            ?: return Result.failure(AuthKeyStoreException("Not a valid secret key (expected mldsa87-sec:…)."))
         _keys.value.firstOrNull { it.publicKey == publicKey }?.let {
             return Result.failure(AuthKeyStoreException("Key \"${it.name}\" already holds this secret."))
         }

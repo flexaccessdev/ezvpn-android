@@ -140,10 +140,23 @@ fun TunnelEditScreen(
 
             SectionTitle("Server")
             Field("Server node id", form.serverNodeId, { form = form.copy(serverNodeId = it) }, tag = "serverNodeId", monospace = true)
+            Field(
+                "Server key fingerprint",
+                form.serverFingerprint,
+                { form = form.copy(serverFingerprint = it) },
+                tag = "serverFingerprint",
+                hint = "SHA384:…",
+                monospace = true,
+            )
+            Footnote(
+                "The fingerprint of the server's key, which the server proves on every connection before " +
+                    "this device sends it anything. The server logs it at startup; the operator can also print it " +
+                    "with flexaccess-keys show-auth-key --fingerprint.",
+            )
             KeyPicker(keys, selectedKey, onPick = { form = form.copy(authKeyId = it.id) })
             selectedKey?.let {
-                Footnote("Public key (put this on the server):")
-                Text(it.publicKey, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                Footnote("Put this key's public key on the server's authorized_keys file.")
+                PublicKeyActions(it.name, it.publicKey, it.fingerprint, tagPrefix = "selectedKey")
             }
             missingKeyNotice?.let { Footnote(it, color = MaterialTheme.colorScheme.tertiary) }
             TextButton(onClick = onManageKeys) { Text("Manage keys…") }
@@ -271,7 +284,7 @@ private val FormSaver = androidx.compose.runtime.saveable.listSaver<TunnelProfil
     save = {
         listOf(
             it.name, it.serverNodeId, it.authKeyId, it.relayUrls, it.routes, it.routes6, it.dnsServers,
-            it.dnsMatchDomains, it.relayQuicAddrDiscovery.toString(),
+            it.dnsMatchDomains, it.relayQuicAddrDiscovery.toString(), it.serverFingerprint,
         )
     },
     restore = {
@@ -285,6 +298,7 @@ private val FormSaver = androidx.compose.runtime.saveable.listSaver<TunnelProfil
             dnsServers = it[6],
             dnsMatchDomains = it[7],
             relayQuicAddrDiscovery = it[8].toBoolean(),
+            serverFingerprint = it[9],
         )
     },
 )

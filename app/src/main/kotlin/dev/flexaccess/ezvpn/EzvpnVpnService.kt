@@ -158,6 +158,12 @@ class EzvpnVpnService : VpnService() {
             teardown(session, "Profile not found.")
             return
         }
+        // A profile saved before the server key was pinned has none; say so
+        // rather than pass the core an empty fingerprint.
+        if (profile.serverFingerprint.isBlank()) {
+            teardown(session, "No server key fingerprint: edit the profile and enter the one the server logs at startup.")
+            return
+        }
         val authKey = try {
             manager.profileStore.authKey(id)
         } catch (e: SecretStoreException) {

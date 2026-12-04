@@ -1,5 +1,6 @@
 package dev.flexaccess.ezvpn
 
+import android.content.ClipboardManager
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -13,8 +14,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.flexaccess.ezvpn.E2e.HOME_TEXT
 import dev.flexaccess.ezvpn.E2e.SITE
 import dev.flexaccess.ezvpn.E2e.SITE_IP
@@ -55,11 +58,21 @@ class ScreensE2eTest {
         compose.onNodeWithTag("serverNodeId").performTextInput(E2e.siteNodeId)
         compose.onNodeWithTag("authKeyPicker").performClick()
         compose.onNodeWithTag("authKey:${key.name}").performClick()
+        // The picked key shows as its fingerprint, the whole public key too long to show.
+        compose.onNodeWithTag("selectedKeyFingerprint").performScrollTo().assertTextEquals(key.fingerprint)
+        compose.onNodeWithTag("selectedKeyCopyPublicKey").assertIsEnabled()
+        // The server key fingerprint is required, and checked on save.
+        compose.onNodeWithTag("save").assertIsNotEnabled()
+        compose.onNodeWithTag("serverFingerprint").performScrollTo().performTextInput("SHA384:nope")
         compose.onNodeWithTag("save").assertIsEnabled().performClick()
+        compose.onNodeWithTag("formError").performScrollTo().assertTextEquals("The server key fingerprint is too short")
+        compose.onNodeWithTag("serverFingerprint").performScrollTo().performTextReplacement(E2e.siteFingerprint)
+        compose.onNodeWithTag("save").performClick()
 
         waitForTag("profile:$SITE")
         val saved = E2e.manager.profiles.value.single()
         assertEquals(E2e.siteNodeId, saved.serverNodeId)
+        assertEquals(E2e.siteFingerprint, saved.serverFingerprint)
         assertEquals(key.id, saved.authKeyId)
         compose.onNodeWithTag("switch:$SITE").assertIsOff()
 
@@ -87,6 +100,21 @@ class ScreensE2eTest {
             compose.onAllNodes(hasTestTag("status") and hasText("Disconnected")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("edit").performScrollTo().assertIsEnabled()
+    }
+
+    @Test
+    fun theKeyListShowsFingerprints() {
+        compose.onNodeWithTag("keys").performClick()
+        waitForTag("keyFingerprint:${key.name}")
+        compose.onNodeWithTag("keyFingerprint:${key.name}").assertTextEquals(key.fingerprint)
+        compose.onNodeWithTag("keyActions:${key.name}").performClick()
+        compose.onNodeWithTag("copyPublicKey").performClick()
+        // The whole public key goes to the clipboard. The app is in the
+        // foreground, which Android requires to read it back.
+        val clipboard = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(ClipboardManager::class.java)
+        var copied: String? = null
+        E2e.runOnMain { copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString() }
+        assertEquals(key.publicKey, copied)
     }
 
     @Test
@@ -120,6 +148,7 @@ class ScreensE2eTest {
         waitForTag("name")
         compose.onNodeWithTag("name").performTextInput("quic")
         compose.onNodeWithTag("serverNodeId").performTextInput(E2e.siteNodeId)
+        compose.onNodeWithTag("serverFingerprint").performTextInput(E2e.siteFingerprint)
         compose.onNodeWithTag("authKeyPicker").performClick()
         compose.onNodeWithTag("authKey:${key.name}").performClick()
         // Only custom relays take the setting: off until there is a relay URL.

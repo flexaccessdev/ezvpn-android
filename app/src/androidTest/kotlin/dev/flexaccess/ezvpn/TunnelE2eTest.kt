@@ -23,7 +23,10 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.UnknownHostException
 
-/** The tunnel itself: what it carries, the addresses and DNS it sets up, and a refused key. */
+/**
+ * The tunnel itself: what it carries, the addresses and DNS it sets up, a
+ * refused key, and a server that cannot prove the key the profile pins.
+ */
 @RunWith(AndroidJUnit4::class)
 class TunnelE2eTest {
     @Before
@@ -111,5 +114,30 @@ class TunnelE2eTest {
         val profile = E2e.addProfile(LOCKED, key)
         val error = E2e.connectExpectingFailure(profile.id)
         assertTrue("error: $error", error.contains("auth", ignoreCase = true))
+        assertFalse("error: $error", error.contains("server key not proven"))
+
+        // The locked server names the refused key by the fingerprint the app
+        // shows for it. Its log is read through the site's tunnel.
+        assertTrue(key.fingerprint, key.fingerprint.startsWith("SHA384:"))
+        E2e.connectAndWait(E2e.addProfile(SITE, key).id)
+        val log = E2e.serverLog(LOCKED)
+        assertTrue("locked log: ${log.takeLast(500)}", "not on the authorized-keys file: ${key.fingerprint}" in log)
+    }
+
+    @Test
+    fun aServerThatCannotProveThePinnedKeyEndsTheConnect() {
+        val key = E2e.reset()
+        // The site server, pinned to the locked server's key: it proves its
+        // own, which is not the one pinned, so the client stops there.
+        val profile = E2e.addProfile(SITE, key, serverFingerprint = E2e.lockedFingerprint)
+        val error = E2e.connectExpectingFailure(profile.id)
+        assertTrue("error: $error", error.contains("server key not proven"))
+        assertTrue("error: $error", error.contains(E2e.lockedFingerprint))
+
+        // The client said why it left, and the site's operator is told. Its
+        // log is read through a tunnel pinned to the right key.
+        E2e.connectAndWait(E2e.addProfile(SITE, key, name = "$SITE pinned right").id)
+        val log = E2e.serverLog(SITE)
+        assertTrue("site log: ${log.takeLast(800)}", "rejected this server's proof" in log)
     }
 }
