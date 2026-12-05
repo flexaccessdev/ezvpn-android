@@ -13,12 +13,16 @@ ML-KEM-1024 key exchange protects the traffic end to end, and the app and the
 server authenticate each other with ML-DSA-87 keys
 ([what post-quantum covers](https://flexaccess.dev/post-quantum)).
 
+> **Alpha.** Every Android release is a GitHub prerelease. The app still needs
+> more testing: so far it has run on the emulator, and LAN paths have not been
+> checked on a real phone.
+
 Design and the JNI contract are documented in the core repo:
 [`docs/Android-App.md`](https://github.com/flexaccessdev/ezvpn/blob/main/docs/Android-App.md).
 
 ## Install
 
-GitHub Releases publish an unsigned APK (`ezvpn-android-<version>-unsigned.apk`),
+GitHub Releases (all prereleases while the app is alpha) publish an unsigned APK (`ezvpn-android-<version>-unsigned.apk`),
 which must be signed before Android installs it; or build a signed one with
 `scripts/build-release-apk.sh` ([Release APK](#release-apk)). See
 [the user guide](https://flexaccess.dev/ezvpn/android#install).
@@ -68,7 +72,9 @@ CI (`.github/workflows/ci.yml`) checks the core pin, runs the tests, builds
 the instrumented-test APK, and uploads the debug APK of every push/PR as the
 `app-debug` workflow artifact. The manual release workflow
 (`.github/workflows/release.yml`) tags `v<ezvpn.versionName>` and publishes the
-unsigned release APK (a prerelease when run from a branch other than `main`).
+unsigned release APK. While the app is alpha every release is a GitHub
+**prerelease**, whatever branch it is run from, titled `Alpha Android v<version>`
+on `main` and `Alpha (branch) Android v<version>` elsewhere.
 
 ### Release APK
 

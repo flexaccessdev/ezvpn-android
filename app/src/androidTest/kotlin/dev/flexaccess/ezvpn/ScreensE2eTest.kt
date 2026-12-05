@@ -135,7 +135,7 @@ class ScreensE2eTest {
     fun theFooterShowsTheProtocolVersion() {
         // What the user compares with the server's `ezvpn --version`; the
         // connect tests prove it matches the e2e servers'.
-        val expected = "ezvpn ${BuildConfig.VERSION_NAME} · core ${BuildConfig.EZVPN_CORE_VERSION} · protocol ${EzvpnNative.protocolVersion()}"
+        val expected = "ezvpn ${BuildConfig.VERSION_NAME} · core ${BuildConfig.EZVPN_CORE_VERSION} · protocol ${EzvpnNative.protocolVersion()} · alpha"
         compose.onNodeWithTag("version").assertTextEquals(expected)
         assertTrue(EzvpnNative.protocolVersion() > 0)
     }

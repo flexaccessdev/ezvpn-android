@@ -20,7 +20,6 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       release_tag: ${{ steps.tag.outputs.release_tag }}
       release_title: ${{ steps.tag.outputs.release_title }}
-      is_prerelease: ${{ steps.tag.outputs.is_prerelease }}
     steps:
       - uses: actions/checkout@v4
       - name: Extract version from gradle.properties
@@ -38,16 +37,16 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          # Tag and name are always derived from ezvpn.versionName so the flow is
-          # uniform across releases and prereleases. Whether it's a prerelease is decided
-          # purely by the branch this workflow runs against (anything other than main).
+          # Tag and title are always derived from ezvpn.versionName. The Android
+          # client is alpha, so every release is a GitHub prerelease titled "Alpha",
+          # whatever branch it runs from; a branch other than main is also named in
+          # the title. Drop the alpha marking here, in README.md and in the app's
+          # version line together when the client graduates.
           echo "release_tag=v$VERSION" >> "$GITHUB_OUTPUT"
           if [ "${{ github.ref }}" != "refs/heads/main" ]; then
-            echo "release_title=Prerelease v$VERSION" >> "$GITHUB_OUTPUT"
-            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "release_title=Alpha (${{ github.ref_name }}) Android v$VERSION" >> "$GITHUB_OUTPUT"
           else
-            echo "release_title=Release v$VERSION" >> "$GITHUB_OUTPUT"
-            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "release_title=Alpha Android v$VERSION" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Abort if tag already exists
@@ -69,22 +68,13 @@ jobs:
             echo "Deleting stale draft release ${{ steps.tag.outputs.release_tag }}"
             gh release delete "${{ steps.tag.outputs.release_tag }}" --yes
           fi
-          args=()
-          if [ "${{ steps.tag.outputs.is_prerelease }}" = "true" ]; then
-            args+=(--prerelease)
-          else
-            # Generate notes against the previous *stable* release, not the latest prerelease.
-            prev_stable=$(gh release list --exclude-pre-releases --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // empty')
-            if [ -n "$prev_stable" ]; then
-              args+=(--notes-start-tag "$prev_stable")
-            fi
-          fi
+          # Alpha: always a prerelease (see Generate Tag).
           gh release create "${{ steps.tag.outputs.release_tag }}" \
             --draft \
+            --prerelease \
             --target "${{ github.sha }}" \
             --title "${{ steps.tag.outputs.release_title }}" \
-            --generate-notes \
-            "${args[@]}"
+            --generate-notes
 
   # The release APK, unsigned: no signing key lives in CI. Sign it before it
   # goes on a device (scripts/build-release-apk.sh builds a signed one
