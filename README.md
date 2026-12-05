@@ -8,6 +8,11 @@ always-on support. The Rust core (`libezvpn.so`, built from the `ezvpn` repo)
 runs the data plane inside a `VpnService`; this repo is the app, the service,
 and the pure-Kotlin `tunnelcore` module around it.
 
+Connections are post-quantum resistant, as with every ezvpn client: an
+ML-KEM-1024 key exchange protects the traffic end to end, and the app and the
+server authenticate each other with ML-DSA-87 keys
+([what post-quantum covers](https://flexaccess.dev/post-quantum)).
+
 Design and the JNI contract are documented in the core repo:
 [`docs/Android-App.md`](https://github.com/flexaccessdev/ezvpn/blob/main/docs/Android-App.md).
 
