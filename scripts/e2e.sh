@@ -168,16 +168,16 @@ cp scripts/e2e/fixtures/* "$RUN/www/"
 
 ezvpn=$built
 
-client=$("$keys" generate-auth-key --json ezvpn-android-e2e)
+client=$("$keys" generate-auth-key --json)
 client_secret=$(json_field private_key <<<"$client")
 json_field authorized_key <<<"$client" >"$RUN/site.authorized_keys"
-"$keys" generate-auth-key --json someone-else | json_field authorized_key >"$RUN/locked.authorized_keys"
+"$keys" generate-auth-key --json | json_field authorized_key >"$RUN/locked.authorized_keys"
 # The iroh identity (<server>.key) locates a server; its auth key
 # (<server>.auth.key) is what it proves on every connection, and the client
 # pins that key's fingerprint.
 for server in site locked; do
   "$ezvpn" generate-server-key -o "$RUN/$server.key" >/dev/null 2>&1
-  "$keys" generate-auth-key "ezvpn-android-e2e $server" -o "$RUN/$server.auth.key" >/dev/null
+  "$keys" generate-auth-key -o "$RUN/$server.auth.key" >/dev/null
 done
 node_id() { "$ezvpn" show-server-id -s "$RUN/$1.key" --json 2>/dev/null | json_field endpoint_id; }
 fingerprint() { "$keys" show-auth-key --private-key-file "$RUN/$1.auth.key" --fingerprint; }

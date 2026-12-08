@@ -72,6 +72,27 @@ class TunnelProfileFormTest {
     }
 
     @Test
+    fun tokenNeedsTlsRelays() {
+        val e = assertThrows(TunnelProfileFormException.RelayTokenWithoutTls::class.java) {
+            valid.copy(relayUrls = "https://a.example/, http://b.example/").makeSubmission(id)
+        }
+        assertTrue(e.message!!, "http://b.example/ is neither" in e.message!!)
+        assertThrows(TunnelProfileFormException.RelayTokenWithoutTls::class.java) {
+            valid.copy(relayUrls = "ws://a.example/").makeSubmission(id)
+        }
+        assertThrows(TunnelProfileFormException.RelayTokenWithoutTls::class.java) {
+            valid.copy(relayUrls = "relay.example").makeSubmission(id)
+        }
+        // wss:// qualifies too, and schemes compare case-insensitively.
+        assertEquals("tok", valid.copy(relayUrls = "wss://a.example/, HTTPS://b.example/").makeSubmission(id).relayAuthToken)
+        // Without a token a plain-HTTP relay is fine.
+        assertEquals(
+            listOf("http://a.example/"),
+            valid.copy(relayUrls = "http://a.example/", relayAuthToken = "").makeSubmission(id).profile.relayUrls,
+        )
+    }
+
+    @Test
     fun rejectsBadRoutesAndDns() {
         assertThrows(TunnelProfileFormException.InvalidRoute::class.java) {
             valid.copy(routes = "10.0.0.0").makeSubmission(id)

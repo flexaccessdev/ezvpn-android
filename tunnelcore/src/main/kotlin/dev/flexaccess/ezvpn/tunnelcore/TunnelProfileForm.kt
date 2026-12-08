@@ -57,6 +57,13 @@ data class TunnelProfileForm(
         if (relayToken.isNotEmpty() && relayUrlList.isEmpty()) {
             throw TunnelProfileFormException.RelayTokenWithoutRelays
         }
+        // The core sends the token only over TLS: it refuses the session when
+        // any relay URL is not https:// or wss://.
+        if (relayToken.isNotEmpty()) {
+            relayUrlList.firstOrNull { !isTlsRelayUrl(it) }?.let {
+                throw TunnelProfileFormException.RelayTokenWithoutTls(it)
+            }
+        }
         // Likewise for QUIC address discovery: the default relays serve it, and
         // the core refuses the setting without custom relays.
         if (!relayQuicAddrDiscovery && relayUrlList.isEmpty()) {
@@ -100,6 +107,13 @@ data class TunnelProfileForm(
 
         fun splitCsv(value: String): List<String> =
             value.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+        /**
+         * Whether [url]'s scheme is https or wss, the core's rule for relay URLs
+         * that may carry the relay token (schemes compare case-insensitively).
+         */
+        private fun isTlsRelayUrl(url: String): Boolean =
+            url.substringBefore("://", missingDelimiterValue = "").lowercase() in setOf("https", "wss")
     }
 }
 
@@ -119,6 +133,8 @@ sealed class TunnelProfileFormException(message: String) : Exception(message) {
     class InvalidRoute(message: String) : TunnelProfileFormException(message)
     object RelayTokenWithoutRelays :
         TunnelProfileFormException("A relay token requires at least one relay URL.")
+    class RelayTokenWithoutTls(url: String) :
+        TunnelProfileFormException("A relay token is only sent over https:// or wss:// relay URLs, and $url is neither.")
     object QuicAddrDiscoveryOffWithoutRelays :
         TunnelProfileFormException("QUIC address discovery can only be turned off with at least one relay URL.")
 }

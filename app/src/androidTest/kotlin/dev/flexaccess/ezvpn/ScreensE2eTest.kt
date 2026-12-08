@@ -58,9 +58,9 @@ class ScreensE2eTest {
         compose.onNodeWithTag("serverNodeId").performTextInput(E2e.siteNodeId)
         compose.onNodeWithTag("authKeyPicker").performClick()
         compose.onNodeWithTag("authKey:${key.name}").performClick()
-        // The picked key shows as its fingerprint, the whole public key too long to show.
-        compose.onNodeWithTag("selectedKeyFingerprint").performScrollTo().assertTextEquals(key.fingerprint)
-        compose.onNodeWithTag("selectedKeyCopyPublicKey").assertIsEnabled()
+        // The picked key shows as its authorized-keys entry, to put on the server.
+        compose.onNodeWithTag("selectedKeyAuthorizedKey").performScrollTo().assertTextEquals(key.authorizedKey)
+        compose.onNodeWithTag("selectedKeyCopyAuthorizedKey").assertIsEnabled()
         // The server key fingerprint is required, and checked on save.
         compose.onNodeWithTag("save").assertIsNotEnabled()
         compose.onNodeWithTag("serverFingerprint").performScrollTo().performTextInput("SHA384:nope")
@@ -117,18 +117,19 @@ class ScreensE2eTest {
     }
 
     @Test
-    fun theKeyListShowsFingerprints() {
+    fun theKeyListShowsAuthorizedKeys() {
         compose.onNodeWithTag("keys").performClick()
-        waitForTag("keyFingerprint:${key.name}")
-        compose.onNodeWithTag("keyFingerprint:${key.name}").assertTextEquals(key.fingerprint)
+        waitForTag("keyAuthorizedKey:${key.name}")
+        assertTrue(key.authorizedKey, key.authorizedKey.startsWith("mldsa87-sha384:"))
+        compose.onNodeWithTag("keyAuthorizedKey:${key.name}").assertTextEquals(key.authorizedKey)
         compose.onNodeWithTag("keyActions:${key.name}").performClick()
-        compose.onNodeWithTag("copyPublicKey").performClick()
-        // The whole public key goes to the clipboard. The app is in the
+        compose.onNodeWithTag("copyAuthorizedKey").performClick()
+        // The authorized-keys entry goes to the clipboard. The app is in the
         // foreground, which Android requires to read it back.
         val clipboard = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(ClipboardManager::class.java)
         var copied: String? = null
         E2e.runOnMain { copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString() }
-        assertEquals(key.publicKey, copied)
+        assertEquals(key.authorizedKey, copied)
     }
 
     @Test
@@ -173,5 +174,30 @@ class ScreensE2eTest {
         compose.onNodeWithTag("save").performClick()
         waitForTag("profile:quic")
         assertEquals(false, E2e.manager.profiles.value.single().relayQuicAddrDiscovery)
+    }
+
+    @Test
+    fun aRelayTokenNeedsTlsRelays() {
+        compose.onNodeWithTag("addProfile").performClick()
+        waitForTag("name")
+        compose.onNodeWithTag("name").performTextInput("token")
+        compose.onNodeWithTag("serverNodeId").performTextInput(E2e.siteNodeId)
+        compose.onNodeWithTag("serverFingerprint").performTextInput(E2e.siteFingerprint)
+        compose.onNodeWithTag("authKeyPicker").performClick()
+        compose.onNodeWithTag("authKey:${key.name}").performClick()
+        compose.onNodeWithTag("relayUrls").performScrollTo().performTextInput("https://relay.example/, http://plain.example/")
+        compose.onNodeWithTag("relayAuthToken").performScrollTo().performTextInput("shared-secret")
+        // The core sends the token only over TLS, so the form refuses the plain-HTTP relay by name.
+        compose.onNodeWithTag("save").performClick()
+        waitForTag("formError")
+        compose.onNodeWithTag("formError").assertTextEquals(
+            "A relay token is only sent over https:// or wss:// relay URLs, and http://plain.example/ is neither.",
+        )
+        assertTrue(E2e.manager.profiles.value.isEmpty())
+        compose.onNodeWithTag("relayUrls").performScrollTo().performTextReplacement("https://relay.example/, wss://other.example/")
+        compose.onNodeWithTag("save").performClick()
+        waitForTag("profile:token")
+        val saved = E2e.manager.profiles.value.single()
+        assertEquals("shared-secret", E2e.manager.profileStore.relayAuthToken(saved.id))
     }
 }

@@ -37,11 +37,14 @@ object EzvpnNative {
      */
     @JvmStatic external fun protocolVersion(): Int
 
-    /** `{"created":…,"public_key":"mldsa87-pub:…","secret_key":"mldsa87-sec:…"}`; the public key is about 3.5 KB of text. */
+    /** `{"authorized_key":"mldsa87-sha384:…","created":…,"secret_key":"mldsa87-sec:…"}`. */
     @JvmStatic external fun generateClientKey(): String
 
-    /** The `mldsa87-pub:…` half of a secret key; throws for one that doesn't parse. */
-    @JvmStatic external fun clientPublicKey(secret: String): String
+    /**
+     * The authorized-keys entry (`mldsa87-sha384:…`, the public key's SHA-384)
+     * of a secret key; throws for one that doesn't parse.
+     */
+    @JvmStatic external fun clientAuthorizedKey(secret: String): String
 
     /** Connect and handshake; returns the handle. Blocks for seconds: off the main thread. */
     @JvmStatic external fun connect(configJson: String): Long

@@ -180,8 +180,8 @@ fun TunnelEditScreen(
             )
             KeyPicker(keys, selectedKey, onPick = { form = form.copy(authKeyId = it.id) })
             selectedKey?.let {
-                Footnote("Put this key's public key on the server's authorized_keys file.")
-                PublicKeyActions(it.name, it.publicKey, it.fingerprint, tagPrefix = "selectedKey")
+                Footnote("Put this key's authorized key on the server's authorized_keys file.")
+                AuthorizedKeyActions(it.name, it.authorizedKey, tagPrefix = "selectedKey")
             }
             missingKeyNotice?.let { Footnote(it, color = MaterialTheme.colorScheme.tertiary) }
             TextButton(onClick = onManageKeys) { Text("Manage keys…") }
@@ -191,7 +191,7 @@ fun TunnelEditScreen(
                 form.relayAuthToken,
                 { form = form.copy(relayAuthToken = it) },
                 tag = "relayAuthToken",
-                hint = "optional, custom relays only",
+                hint = "optional, custom https:// or wss:// relays only",
                 secret = true,
                 enabled = form.relayUrls.isNotBlank() || form.relayAuthToken.isNotEmpty(),
             )
