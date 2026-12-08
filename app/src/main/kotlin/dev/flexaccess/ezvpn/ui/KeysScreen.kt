@@ -47,7 +47,7 @@ import kotlinx.coroutines.withContext
 /**
  * The auth-key manager: the app's shared, named ML-DSA-87 keys, with generate,
  * import (paste a secret from another device), rename, copy, share, and
- * delete. A key shows as its authorized-keys entry (`mldsa87-sha384:…`), which
+ * delete. A key shows as its public key ID (`mldsa87-sha384:…`), which
  * leaves by copy or share; secrets never render — export copies straight to the
  * clipboard, behind a confirmation.
  */
@@ -92,7 +92,7 @@ fun KeysScreen(keys: List<AuthKeyStore.Key>, store: AuthKeyStore, onBack: () -> 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("No auth keys", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Generate a key (or paste one from another device), then put its authorized key on the server's authorized_keys file.",
+                        "Generate a key (or paste one from another device), then add its public key ID to the server's authorized_clients file.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -103,8 +103,8 @@ fun KeysScreen(keys: List<AuthKeyStore.Key>, store: AuthKeyStore, onBack: () -> 
                 items(keys, key = { it.id }) { key ->
                     KeyRow(
                         key,
-                        onCopyAuthorized = { Clipboard.copy(context, "ezvpn authorized key", key.authorizedKey) },
-                        onShareAuthorized = { ShareText.send(context, "ezvpn authorized key: ${key.name}", key.authorizedKey) },
+                        onCopyPublicKeyId = { Clipboard.copy(context, "ezvpn public key ID", key.publicKeyId) },
+                        onSharePublicKeyId = { ShareText.send(context, "ezvpn public key ID: ${key.name}", key.publicKeyId) },
                         onCopySecret = { dialog = KeyDialog.Export(key) },
                         onRename = { dialog = KeyDialog.Rename(key) },
                         onDelete = { dialog = KeyDialog.Delete(key) },
@@ -164,7 +164,7 @@ fun KeysScreen(keys: List<AuthKeyStore.Key>, store: AuthKeyStore, onBack: () -> 
         is KeyDialog.Delete -> AlertDialog(
             onDismissRequest = { dialog = null },
             title = { Text("Delete \"${d.key.name}\"?") },
-            text = { Text("The secret key is removed from this device's key list. The server keeps trusting its authorized key until that's taken off the authorized_keys file.") },
+            text = { Text("The secret key is removed from this device's key list. The server keeps trusting this key until its public key ID is removed from the authorized_clients file.") },
             confirmButton = {
                 TextButton(onClick = {
                     dialog = null
@@ -196,8 +196,8 @@ private sealed interface KeyDialog {
 @Composable
 private fun KeyRow(
     key: AuthKeyStore.Key,
-    onCopyAuthorized: () -> Unit,
-    onShareAuthorized: () -> Unit,
+    onCopyPublicKeyId: () -> Unit,
+    onSharePublicKeyId: () -> Unit,
     onCopySecret: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
@@ -207,20 +207,20 @@ private fun KeyRow(
         Column(Modifier.weight(1f)) {
             Text(key.name, style = MaterialTheme.typography.bodyLarge)
             Text(
-                key.authorizedKey,
+                key.publicKeyId,
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 // 79 characters, wrapped over as many lines as it takes and
                 // never cut, so it can be compared with the server's file and log.
-                modifier = Modifier.testTag("keyAuthorizedKey:${key.name}"),
+                modifier = Modifier.testTag("keyPublicKeyId:${key.name}"),
             )
         }
         Box {
             IconButton(onClick = { menu = true }, modifier = Modifier.testTag("keyActions:${key.name}")) { Icon(Icons.Default.MoreVert, contentDescription = "Actions for ${key.name}") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Copy authorized key") }, onClick = { menu = false; onCopyAuthorized() }, modifier = Modifier.testTag("copyAuthorizedKey"))
-                DropdownMenuItem(text = { Text("Share authorized key…") }, onClick = { menu = false; onShareAuthorized() }, modifier = Modifier.testTag("shareAuthorizedKey"))
+                DropdownMenuItem(text = { Text("Copy public key ID") }, onClick = { menu = false; onCopyPublicKeyId() }, modifier = Modifier.testTag("copyPublicKeyId"))
+                DropdownMenuItem(text = { Text("Share public key ID…") }, onClick = { menu = false; onSharePublicKeyId() }, modifier = Modifier.testTag("sharePublicKeyId"))
                 DropdownMenuItem(text = { Text("Copy secret key…") }, onClick = { menu = false; onCopySecret() })
                 DropdownMenuItem(text = { Text("Rename…") }, onClick = { menu = false; onRename() })
                 DropdownMenuItem(text = { Text("Delete…", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete() })

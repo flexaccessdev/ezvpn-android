@@ -192,8 +192,8 @@ fun TunnelEditScreen(
             )
             KeyPicker(keys, selectedKey, onPick = { form = form.copy(authKeyId = it.id) })
             selectedKey?.let {
-                Footnote("Put this key's authorized key on the server's authorized_keys file.")
-                AuthorizedKeyActions(it.name, it.authorizedKey, tagPrefix = "selectedKey")
+                Footnote("Add this key's public key ID to the server's authorized_clients file.")
+                PublicKeyIdActions(it.name, it.publicKeyId, tagPrefix = "selectedKey")
             }
             missingKeyNotice?.let { Footnote(it, color = MaterialTheme.colorScheme.tertiary) }
             TextButton(onClick = onManageKeys) { Text("Manage keys…") }

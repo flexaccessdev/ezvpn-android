@@ -58,9 +58,9 @@ class ScreensE2eTest {
         compose.onNodeWithTag("serverNodeId").performTextInput(E2e.siteNodeId)
         compose.onNodeWithTag("authKeyPicker").performClick()
         compose.onNodeWithTag("authKey:${key.name}").performClick()
-        // The picked key shows as its authorized-keys entry, to put on the server.
-        compose.onNodeWithTag("selectedKeyAuthorizedKey").performScrollTo().assertTextEquals(key.authorizedKey)
-        compose.onNodeWithTag("selectedKeyCopyAuthorizedKey").assertIsEnabled()
+        // The picked key shows as its public key ID, to add to the server's file.
+        compose.onNodeWithTag("selectedKeyPublicKeyId").performScrollTo().assertTextEquals(key.publicKeyId)
+        compose.onNodeWithTag("selectedKeyCopyPublicKeyId").assertIsEnabled()
         // The server key fingerprint is required, and checked on save.
         compose.onNodeWithTag("save").assertIsNotEnabled()
         compose.onNodeWithTag("serverFingerprint").performScrollTo().performTextInput("SHA384:nope")
@@ -117,19 +117,19 @@ class ScreensE2eTest {
     }
 
     @Test
-    fun theKeyListShowsAuthorizedKeys() {
+    fun theKeyListShowsPublicKeyIds() {
         compose.onNodeWithTag("keys").performClick()
-        waitForTag("keyAuthorizedKey:${key.name}")
-        assertTrue(key.authorizedKey, key.authorizedKey.startsWith("mldsa87-sha384:"))
-        compose.onNodeWithTag("keyAuthorizedKey:${key.name}").assertTextEquals(key.authorizedKey)
+        waitForTag("keyPublicKeyId:${key.name}")
+        assertTrue(key.publicKeyId, key.publicKeyId.startsWith("mldsa87-sha384:"))
+        compose.onNodeWithTag("keyPublicKeyId:${key.name}").assertTextEquals(key.publicKeyId)
         compose.onNodeWithTag("keyActions:${key.name}").performClick()
-        compose.onNodeWithTag("copyAuthorizedKey").performClick()
-        // The authorized-keys entry goes to the clipboard. The app is in the
+        compose.onNodeWithTag("copyPublicKeyId").performClick()
+        // The public key ID goes to the clipboard. The app is in the
         // foreground, which Android requires to read it back.
         val clipboard = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(ClipboardManager::class.java)
         var copied: String? = null
         E2e.runOnMain { copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString() }
-        assertEquals(key.authorizedKey, copied)
+        assertEquals(key.publicKeyId, copied)
     }
 
     @Test

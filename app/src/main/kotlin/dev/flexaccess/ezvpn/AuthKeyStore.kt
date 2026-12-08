@@ -17,19 +17,19 @@ import java.util.UUID
  * pasting the same secret into each.
  *
  * The whole list persists as one JSON document in the [SecretStore] (names
- * ride along with the secrets; authorized-keys entries are never stored — each
+ * ride along with the secrets; public key IDs are never stored — each
  * is re-derived via the FFI on load). The tunnel never reads this list: saving a
  * profile copies the selected key's secret into that profile's own secret, which
  * is what the service resolves (see [ProfileStore]).
  */
 class AuthKeyStore(private val secrets: SecretStore) {
     /**
-     * One named keypair. `authorizedKey`, its `mldsa87-sha384:` authorized-keys
-     * entry, is derived, not persisted: it is what the screens show for the key,
-     * what goes on the server's authorized_keys file, and how the server's log
+     * One named keypair. `publicKeyId`, its `mldsa87-sha384:` public key ID,
+     * is derived, not persisted: it is what the screens show for the key, what
+     * goes in the server's authorized_clients file, and how the server's log
      * names a refused key.
      */
-    data class Key(val id: String, val name: String, val secret: String, val authorizedKey: String)
+    data class Key(val id: String, val name: String, val secret: String, val publicKeyId: String)
 
     private val _keys = MutableStateFlow<List<Key>>(emptyList())
     val keys: StateFlow<List<Key>> = _keys.asStateFlow()
@@ -56,15 +56,15 @@ class AuthKeyStore(private val secrets: SecretStore) {
                 loadError = "The stored key list couldn't be decoded. Keys can't be changed until it can be read."
             } else {
                 val stored = (0 until parsed.length()).mapNotNull { parsed.optJSONObject(it) }
-                // A record whose secret no longer derives an entry is corrupt —
-                // drop it from the view rather than carry an entry that can never
-                // connect. Nothing is written back here: the derivation goes
+                // A record whose secret no longer derives a public key ID is
+                // corrupt — drop it from the view rather than carry a key that can
+                // never connect. Nothing is written back here: the derivation goes
                 // through the native library, and a transient failure there must
                 // not delete stored keys. The pruned list lands on disk with the
                 // next user-driven add/rename/delete.
                 _keys.value = stored.mapNotNull { obj ->
                     val secret = obj.optString("secret", "")
-                    AuthKey.authorizedKey(secret)?.let {
+                    AuthKey.publicKeyId(secret)?.let {
                         Key(obj.optString("id"), obj.optString("name", "Unnamed"), secret, it)
                     }
                 }
@@ -86,12 +86,12 @@ class AuthKeyStore(private val secrets: SecretStore) {
             is Validated.Err -> return Result.failure(AuthKeyStoreException(r.message))
         }
         val secret = rawSecret.trim()
-        val authorizedKey = AuthKey.authorizedKey(secret)
+        val publicKeyId = AuthKey.publicKeyId(secret)
             ?: return Result.failure(AuthKeyStoreException("Not a valid secret key (expected mldsa87-sec:…)."))
-        _keys.value.firstOrNull { it.authorizedKey == authorizedKey }?.let {
+        _keys.value.firstOrNull { it.publicKeyId == publicKeyId }?.let {
             return Result.failure(AuthKeyStoreException("Key \"${it.name}\" already holds this secret."))
         }
-        val key = Key(UUID.randomUUID().toString(), name, secret, authorizedKey)
+        val key = Key(UUID.randomUUID().toString(), name, secret, publicKeyId)
         val previous = _keys.value
         _keys.value = previous + key
         persist()?.let {

@@ -116,12 +116,12 @@ class TunnelE2eTest {
         assertTrue("error: $error", error.contains("auth", ignoreCase = true))
         assertFalse("error: $error", error.contains("server key not proven"))
 
-        // The locked server names the refused key by the authorized-keys entry
-        // the app shows for it. Its log is read through the site's tunnel.
-        assertTrue(key.authorizedKey, key.authorizedKey.startsWith("mldsa87-sha384:"))
+        // The locked server names the refused key by the public key ID the
+        // app shows for it. Its log is read through the site's tunnel.
+        assertTrue(key.publicKeyId, key.publicKeyId.startsWith("mldsa87-sha384:"))
         E2e.connectAndWait(E2e.addProfile(SITE, key).id)
         val log = E2e.serverLog(LOCKED)
-        assertTrue("locked log: ${log.takeLast(500)}", "not on the authorized-keys file: ${key.authorizedKey}" in log)
+        assertTrue("locked log: ${log.takeLast(500)}", "not in the authorized-clients file: ${key.publicKeyId}" in log)
     }
 
     @Test
