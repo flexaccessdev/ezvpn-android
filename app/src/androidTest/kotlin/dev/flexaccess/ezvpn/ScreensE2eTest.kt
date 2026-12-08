@@ -187,14 +187,22 @@ class ScreensE2eTest {
         compose.onNodeWithTag("authKey:${key.name}").performClick()
         compose.onNodeWithTag("relayUrls").performScrollTo().performTextInput("https://relay.example/, http://plain.example/")
         compose.onNodeWithTag("relayAuthToken").performScrollTo().performTextInput("shared-secret")
-        // The core sends the token only over TLS, so the form refuses the plain-HTTP relay by name.
-        compose.onNodeWithTag("save").performClick()
-        waitForTag("formError")
-        compose.onNodeWithTag("formError").assertTextEquals(
-            "A relay token is only sent over https:// or wss:// relay URLs, and http://plain.example/ is neither.",
-        )
+        // The core sends the token only over TLS, so the form refuses the
+        // plain-HTTP relay by name, on the relay URLs. Saved from further down
+        // the form, the error is scrolled into view, every time.
+        repeat(2) { attempt ->
+            compose.onNodeWithTag("dnsMatchDomains").performScrollTo()
+            compose.onNodeWithTag("save").performClick()
+            compose.onNodeWithTag("relayUrlsError", useUnmergedTree = true).assertTextEquals(
+                "A relay token is only sent over https:// or wss:// relay URLs, and http://plain.example/ is neither.",
+            )
+            // On screen: a node scrolled out of the form's viewport has empty bounds.
+            val shown = compose.onNodeWithTag("relayUrlsError", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+            assertTrue("save ${attempt + 1}: the error is off screen: $shown", shown.height > 0f)
+        }
         assertTrue(E2e.manager.profiles.value.isEmpty())
         compose.onNodeWithTag("relayUrls").performScrollTo().performTextReplacement("https://relay.example/, wss://other.example/")
+        compose.onNodeWithTag("relayUrlsError", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("save").performClick()
         waitForTag("profile:token")
         val saved = E2e.manager.profiles.value.single()

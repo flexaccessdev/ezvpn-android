@@ -97,6 +97,14 @@ fun TunnelEditScreen(
     LaunchedEffect(fingerprintFailures) {
         if (fingerprintFailures > 0) fingerprintInView.bringIntoView()
     }
+    // Likewise a relay token with a relay URL that is not https:// or wss://,
+    // reported on the relay URLs.
+    var relayUrlsError by rememberSaveable { mutableStateOf<String?>(null) }
+    val relayUrlsInView = remember { BringIntoViewRequester() }
+    var relayUrlsFailures by remember { mutableIntStateOf(0) }
+    LaunchedEffect(relayUrlsFailures) {
+        if (relayUrlsFailures > 0) relayUrlsInView.bringIntoView()
+    }
     val selectedKey = keys.firstOrNull { it.id == form.authKeyId }
     // The profile keeps its own copy of the secret, so a key deleted from the
     // list still connects — but there is nothing to preselect and nothing to
@@ -110,6 +118,7 @@ fun TunnelEditScreen(
     fun save() {
         error = null
         fingerprintError = null
+        relayUrlsError = null
         val id = profile?.id ?: UUID.randomUUID()
         try {
             val submission = form.makeSubmission(id)
@@ -130,6 +139,9 @@ fun TunnelEditScreen(
         } catch (e: TunnelProfileFormException.InvalidServerFingerprint) {
             fingerprintError = e.message
             fingerprintFailures++
+        } catch (e: TunnelProfileFormException.RelayTokenWithoutTls) {
+            relayUrlsError = e.message
+            relayUrlsFailures++
         } catch (e: TunnelProfileFormException) {
             error = e.message
         } catch (e: TunnelsManagerException) {
@@ -185,11 +197,26 @@ fun TunnelEditScreen(
             }
             missingKeyNotice?.let { Footnote(it, color = MaterialTheme.colorScheme.tertiary) }
             TextButton(onClick = onManageKeys) { Text("Manage keys…") }
-            Field("Relay URLs", form.relayUrls, { form = form.copy(relayUrls = it) }, tag = "relayUrls", hint = "comma-separated, optional", monospace = true)
+            Field(
+                "Relay URLs",
+                form.relayUrls,
+                {
+                    form = form.copy(relayUrls = it)
+                    relayUrlsError = null
+                },
+                tag = "relayUrls",
+                hint = "comma-separated, optional",
+                monospace = true,
+                error = relayUrlsError,
+                modifier = Modifier.bringIntoViewRequester(relayUrlsInView),
+            )
             Field(
                 "Relay token",
                 form.relayAuthToken,
-                { form = form.copy(relayAuthToken = it) },
+                {
+                    form = form.copy(relayAuthToken = it)
+                    relayUrlsError = null
+                },
                 tag = "relayAuthToken",
                 hint = "optional, custom https:// or wss:// relays only",
                 secret = true,
