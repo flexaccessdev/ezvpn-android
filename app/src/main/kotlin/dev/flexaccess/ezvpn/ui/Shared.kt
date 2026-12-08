@@ -103,9 +103,9 @@ object Clipboard {
 }
 
 /**
- * Hands text to another app through the share sheet: a key's authorized-keys
- * entry is easier to send to the server's operator (or to a notes app on the
- * way to the server) than to type off the screen.
+ * Hands text to another app through the share sheet: a key's public key ID
+ * is easier to send to the server's operator (or to a notes app on the way to
+ * the server) than to type off the screen.
  */
 object ShareText {
     fun send(context: Context, title: String, text: String) {
@@ -119,28 +119,28 @@ object ShareText {
 }
 
 /**
- * A key's authorized-keys entry, shown whole, with copy and share actions
+ * A key's public key ID, shown whole, with copy and share actions
  * (the editor's selected key).
  */
 @Composable
-fun AuthorizedKeyActions(name: String, authorizedKey: String, tagPrefix: String) {
+fun PublicKeyIdActions(name: String, publicKeyId: String, tagPrefix: String) {
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Text("Authorized key", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Public key ID", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
-            authorizedKey,
+            publicKeyId,
             style = MaterialTheme.typography.bodySmall,
             fontFamily = FontFamily.Monospace,
-            modifier = Modifier.testTag("${tagPrefix}AuthorizedKey"),
+            modifier = Modifier.testTag("${tagPrefix}PublicKeyId"),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(
-                onClick = { Clipboard.copy(context, "ezvpn authorized key", authorizedKey) },
-                modifier = Modifier.testTag("${tagPrefix}CopyAuthorizedKey"),
-            ) { Text("Copy authorized key") }
+                onClick = { Clipboard.copy(context, "ezvpn public key ID", publicKeyId) },
+                modifier = Modifier.testTag("${tagPrefix}CopyPublicKeyId"),
+            ) { Text("Copy public key ID") }
             TextButton(
-                onClick = { ShareText.send(context, "ezvpn authorized key: $name", authorizedKey) },
-                modifier = Modifier.testTag("${tagPrefix}ShareAuthorizedKey"),
+                onClick = { ShareText.send(context, "ezvpn public key ID: $name", publicKeyId) },
+                modifier = Modifier.testTag("${tagPrefix}SharePublicKeyId"),
             ) { Text("Share…") }
         }
     }

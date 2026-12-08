@@ -83,7 +83,7 @@ a plain `./gradlew connectedAndroidTest` passes without servers.
 - DNS servers without match domains answer every name;
 - a server that does not authorize the key ends the connect with an
   authentication error, and logs the key by the `mldsa87-sha384:`
-  authorized-keys entry the app shows;
+  public key ID the app shows;
 - a server that cannot prove the key the profile pins (the site, pinned to
   the locked server's fingerprint) ends the connect with *server key not
   proven* before the client key is sent, and the server logs that the client
@@ -102,11 +102,11 @@ a plain `./gradlew connectedAndroidTest` passes without servers.
   connect works once the server is back.
 
 `ScreensE2eTest`, the screens (Compose test rule):
-- add a profile in the editor (the picked key shown by its authorized-keys
-  entry, a malformed server key fingerprint refused on save), connect from its
+- add a profile in the editor (the picked key shown by its public key ID,
+  a malformed server key fingerprint refused on save), connect from its
   detail screen, see it connected with its routes and connection path,
   disconnect;
-- the key list shows each key's authorized-keys entry and copies it;
+- the key list shows each key's public key ID and copies it;
 - the list's switch connects and disconnects;
 - the QUIC address discovery switch is off-limits without custom relays and
   saves off with one;

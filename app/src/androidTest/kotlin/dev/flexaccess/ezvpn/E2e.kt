@@ -76,11 +76,11 @@ object E2e {
     fun reset(): AuthKeyStore.Key {
         grantVpnConsent()
         disconnectAndWait()
-        val entry = AuthKey.authorizedKey(authKey)!!
+        val publicKeyId = AuthKey.publicKeyId(authKey)!!
         // Each run's key is fresh, so a name of its own: no earlier run's key
         // (an interrupted run leaves the app installed) or the user's is in the way.
-        val key = manager.authKeys.keys.value.firstOrNull { it.authorizedKey == entry }
-            ?: manager.authKeys.add("e2e-${entry.takeLast(12)}", authKey).getOrThrow()
+        val key = manager.authKeys.keys.value.firstOrNull { it.publicKeyId == publicKeyId }
+            ?: manager.authKeys.add("e2e-${publicKeyId.takeLast(12)}", authKey).getOrThrow()
         manager.profiles.value.forEach { manager.remove(it.id) }
         return key
     }

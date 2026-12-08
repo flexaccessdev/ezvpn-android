@@ -170,8 +170,8 @@ ezvpn=$built
 
 client=$("$keys" generate-auth-key --json)
 client_secret=$(json_field private_key <<<"$client")
-json_field authorized_key <<<"$client" >"$RUN/site.authorized_keys"
-"$keys" generate-auth-key --json | json_field authorized_key >"$RUN/locked.authorized_keys"
+json_field public_key_id <<<"$client" >"$RUN/site.authorized_clients"
+"$keys" generate-auth-key --json | json_field public_key_id >"$RUN/locked.authorized_clients"
 # The iroh identity (<server>.key) locates a server; its auth key
 # (<server>.auth.key) is what it proves on every connection, and the client
 # pins that key's fingerprint.
@@ -195,7 +195,7 @@ server_config() {
     [ -z "${4:-}" ] || echo "network6 = \"$4\""
     echo '[auth]'
     echo "auth_key_file = \"$RUN/$2.auth.key\""
-    echo "authorized_keys_file = \"$RUN/$2.authorized_keys\""
+    echo "authorized_clients_file = \"$RUN/$2.authorized_clients\""
     echo '[iroh]'
     echo "secret_file = \"$RUN/$2.key\""
   } >"$1"
