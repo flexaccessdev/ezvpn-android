@@ -16,7 +16,7 @@ class KeyFingerprintTest {
         assertNotNull(KeyFingerprint.validationError(fingerprint.replace("SHA384:", "sha384:")))
         // A client key's public key ID carries the same hash, but it is not
         // a server fingerprint.
-        assertNotNull(KeyFingerprint.validationError(fingerprint.replace("SHA384:", "mldsa87-sha384:")))
+        assertNotNull(KeyFingerprint.validationError(fingerprint.replace("SHA384:", "mldsa87-id:")))
         assertNotNull(KeyFingerprint.validationError(fingerprint.dropLast(1)))
         assertNotNull(KeyFingerprint.validationError("${fingerprint}AAAA"))
         assertNotNull(KeyFingerprint.validationError("$fingerprint="))

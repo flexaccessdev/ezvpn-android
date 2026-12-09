@@ -120,7 +120,7 @@ class ScreensE2eTest {
     fun theKeyListShowsPublicKeyIds() {
         compose.onNodeWithTag("keys").performClick()
         waitForTag("keyPublicKeyId:${key.name}")
-        assertTrue(key.publicKeyId, key.publicKeyId.startsWith("mldsa87-sha384:"))
+        assertTrue(key.publicKeyId, key.publicKeyId.startsWith("mldsa87-id:"))
         compose.onNodeWithTag("keyPublicKeyId:${key.name}").assertTextEquals(key.publicKeyId)
         compose.onNodeWithTag("keyActions:${key.name}").performClick()
         compose.onNodeWithTag("copyPublicKeyId").performClick()

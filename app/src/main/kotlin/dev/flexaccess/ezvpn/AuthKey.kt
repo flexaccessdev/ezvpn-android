@@ -5,8 +5,8 @@ import org.json.JSONObject
 /**
  * Client auth keypair primitives, via the Rust FFI. A secret key
  * ("mldsa87-sec:…", an ML-DSA-87 seed) authenticates the tunnel handshake;
- * its public key ID ("mldsa87-sha384:…", the public key's SHA-384,
- * 79 characters) is not a secret — it's what the user adds to the server's
+ * its public key ID ("mldsa87-id:…", the public key's SHA-384 and a checksum,
+ * 81 characters) is not a secret — it's what the user adds to the server's
  * authorized_clients file, and it's re-derived from the secret whenever needed
  * rather than stored. The app's named key list lives in [AuthKeyStore].
  * Keys are never generated or parsed in Kotlin: the shared FlexAccess key

@@ -24,7 +24,7 @@ import java.util.UUID
  */
 class AuthKeyStore(private val secrets: SecretStore) {
     /**
-     * One named keypair. `publicKeyId`, its `mldsa87-sha384:` public key ID,
+     * One named keypair. `publicKeyId`, its `mldsa87-id:` public key ID,
      * is derived, not persisted: it is what the screens show for the key, what
      * goes in the server's authorized_clients file, and how the server's log
      * names a refused key.

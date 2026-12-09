@@ -9,7 +9,7 @@ import java.util.Base64
  *
  * A profile pins its server's fingerprint, which the core checks the server's
  * proof against on every connection. (A client key goes by its
- * `mldsa87-sha384:` public key ID instead, which the core derives.)
+ * `mldsa87-id:` public key ID instead, which the core derives.)
  *
  * Only the text format is handled here; keys are still made and parsed by the
  * core.
