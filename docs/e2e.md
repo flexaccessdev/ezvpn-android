@@ -82,7 +82,7 @@ a plain `./gradlew connectedAndroidTest` passes without servers.
   resolvers without the responder hearing of it;
 - DNS servers without match domains answer every name;
 - a server that does not authorize the key ends the connect with an
-  authentication error, and logs the key by the `mldsa87-sha384:`
+  authentication error, and logs the key by the `mldsa87-id:`
   public key ID the app shows;
 - a server that cannot prove the key the profile pins (the site, pinned to
   the locked server's fingerprint) ends the connect with *server key not
@@ -107,6 +107,7 @@ a plain `./gradlew connectedAndroidTest` passes without servers.
   detail screen, see it connected with its routes and connection path,
   disconnect;
 - the key list shows each key's public key ID and copies it;
+- a pasted secret with a mistyped character is refused with the core's reason;
 - the list's switch connects and disconnects;
 - the QUIC address discovery switch is off-limits without custom relays and
   saves off with one;

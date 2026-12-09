@@ -37,11 +37,11 @@ object EzvpnNative {
      */
     @JvmStatic external fun protocolVersion(): Int
 
-    /** `{"created":…,"public_key_id":"mldsa87-sha384:…","secret_key":"mldsa87-sec:…"}`. */
+    /** `{"created":…,"public_key_id":"mldsa87-id:…","secret_key":"mldsa87-sec:…"}`. */
     @JvmStatic external fun generateClientKey(): String
 
     /**
-     * The public key ID (`mldsa87-sha384:…`, the public key's SHA-384)
+     * The public key ID (`mldsa87-id:…`, the public key's SHA-384 and a checksum)
      * of a secret key; throws for one that doesn't parse.
      */
     @JvmStatic external fun clientPublicKeyId(secret: String): String

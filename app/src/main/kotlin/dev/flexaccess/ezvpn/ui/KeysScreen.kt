@@ -47,7 +47,7 @@ import kotlinx.coroutines.withContext
 /**
  * The auth-key manager: the app's shared, named ML-DSA-87 keys, with generate,
  * import (paste a secret from another device), rename, copy, share, and
- * delete. A key shows as its public key ID (`mldsa87-sha384:…`), which
+ * delete. A key shows as its public key ID (`mldsa87-id:…`), which
  * leaves by copy or share; secrets never render — export copies straight to the
  * clipboard, behind a confirmation.
  */
@@ -211,7 +211,7 @@ private fun KeyRow(
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                // 79 characters, wrapped over as many lines as it takes and
+                // 81 characters, wrapped over as many lines as it takes and
                 // never cut, so it can be compared with the server's file and log.
                 modifier = Modifier.testTag("keyPublicKeyId:${key.name}"),
             )

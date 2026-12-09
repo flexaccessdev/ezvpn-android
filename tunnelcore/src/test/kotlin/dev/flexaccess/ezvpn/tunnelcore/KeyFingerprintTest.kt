@@ -14,9 +14,13 @@ class KeyFingerprintTest {
         assertNull(KeyFingerprint.validationError("  $fingerprint\n"))
         assertNotNull(KeyFingerprint.validationError(fingerprint.removePrefix("SHA384:")))
         assertNotNull(KeyFingerprint.validationError(fingerprint.replace("SHA384:", "sha384:")))
-        // A client key's public key ID carries the same hash, but it is not
-        // a server fingerprint.
-        assertNotNull(KeyFingerprint.validationError(fingerprint.replace("SHA384:", "mldsa87-sha384:")))
+        // The same key's public key ID, as `flexaccess-keys show-auth-key`
+        // prints it, carries the same hash, but it is not a server fingerprint.
+        assertNotNull(
+            KeyFingerprint.validationError(
+                "mldsa87-id:xCeHhaxIuH5m0c4vz7L4xxwXG2voL4HPXCZrwud7Vkl97H1LYSsBE9QBfkqZS0Ua8e_Elw",
+            ),
+        )
         assertNotNull(KeyFingerprint.validationError(fingerprint.dropLast(1)))
         assertNotNull(KeyFingerprint.validationError("${fingerprint}AAAA"))
         assertNotNull(KeyFingerprint.validationError("$fingerprint="))

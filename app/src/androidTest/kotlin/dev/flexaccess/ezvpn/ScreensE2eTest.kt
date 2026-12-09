@@ -117,10 +117,24 @@ class ScreensE2eTest {
     }
 
     @Test
+    fun aMistypedSecretIsRefusedWithTheCoresReason() {
+        // One character changed: the key's checksum no longer matches.
+        val secret = E2e.authKey
+        val mistyped = secret.dropLast(1) + if (secret.endsWith("A")) "B" else "A"
+        val message = E2e.manager.authKeys.add("mistyped", mistyped).exceptionOrNull()?.message.orEmpty()
+        assertTrue(message, message.startsWith("Invalid secret key"))
+        assertTrue(message, message.contains("checksum does not match"))
+        assertTrue(message, !message.contains(mistyped))
+        // Something that is no key at all has no checksum to fail.
+        val other = E2e.manager.authKeys.add("mistyped", "not-a-secret").exceptionOrNull()?.message.orEmpty()
+        assertTrue(other, other.isNotEmpty() && !other.contains("checksum"))
+    }
+
+    @Test
     fun theKeyListShowsPublicKeyIds() {
         compose.onNodeWithTag("keys").performClick()
         waitForTag("keyPublicKeyId:${key.name}")
-        assertTrue(key.publicKeyId, key.publicKeyId.startsWith("mldsa87-sha384:"))
+        assertTrue(key.publicKeyId, key.publicKeyId.startsWith("mldsa87-id:"))
         compose.onNodeWithTag("keyPublicKeyId:${key.name}").assertTextEquals(key.publicKeyId)
         compose.onNodeWithTag("keyActions:${key.name}").performClick()
         compose.onNodeWithTag("copyPublicKeyId").performClick()

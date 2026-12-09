@@ -24,7 +24,7 @@ import java.util.UUID
  */
 class AuthKeyStore(private val secrets: SecretStore) {
     /**
-     * One named keypair. `publicKeyId`, its `mldsa87-sha384:` public key ID,
+     * One named keypair. `publicKeyId`, its `mldsa87-id:` public key ID,
      * is derived, not persisted: it is what the screens show for the key, what
      * goes in the server's authorized_clients file, and how the server's log
      * names a refused key.
@@ -86,8 +86,13 @@ class AuthKeyStore(private val secrets: SecretStore) {
             is Validated.Err -> return Result.failure(AuthKeyStoreException(r.message))
         }
         val secret = rawSecret.trim()
-        val publicKeyId = AuthKey.publicKeyId(secret)
-            ?: return Result.failure(AuthKeyStoreException("Not a valid secret key (expected mldsa87-sec:…)."))
+        val publicKeyId = AuthKey.derivePublicKeyId(secret).getOrElse { failure ->
+            // The core's own reason when it gave one: it tells a mistyped
+            // character (the key's checksum) from something that is no key.
+            val message = AuthKey.refusalReason(failure)?.let { it.replaceFirstChar(Char::uppercaseChar) + "." }
+                ?: "Not a valid secret key (expected mldsa87-sec:…)."
+            return Result.failure(AuthKeyStoreException(message))
+        }
         _keys.value.firstOrNull { it.publicKeyId == publicKeyId }?.let {
             return Result.failure(AuthKeyStoreException("Key \"${it.name}\" already holds this secret."))
         }
