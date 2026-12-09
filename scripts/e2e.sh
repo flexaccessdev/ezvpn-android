@@ -168,19 +168,19 @@ cp scripts/e2e/fixtures/* "$RUN/www/"
 
 ezvpn=$built
 
-client=$("$keys" generate-auth-key --json)
+client=$("$keys" generate-client-key --json)
 client_secret=$(json_field private_key <<<"$client")
 json_field public_key_id <<<"$client" >"$RUN/site.authorized_clients"
-"$keys" generate-auth-key --json | json_field public_key_id >"$RUN/locked.authorized_clients"
+"$keys" generate-client-key --json | json_field public_key_id >"$RUN/locked.authorized_clients"
 # The iroh identity (<server>.key) locates a server; its auth key
 # (<server>.auth.key) is what it proves on every connection, and the client
 # pins that key's fingerprint.
 for server in site locked; do
   "$ezvpn" generate-server-key -o "$RUN/$server.key" >/dev/null 2>&1
-  "$keys" generate-auth-key -o "$RUN/$server.auth.key" >/dev/null
+  "$keys" generate-server-key -o "$RUN/$server.auth.key" >/dev/null
 done
 node_id() { "$ezvpn" show-server-id -s "$RUN/$1.key" --json 2>/dev/null | json_field endpoint_id; }
-fingerprint() { "$keys" show-auth-key --private-key-file "$RUN/$1.auth.key" --fingerprint; }
+fingerprint() { "$keys" show-server-key --private-key-file "$RUN/$1.auth.key"; }
 site_node_id=$(node_id site)
 locked_node_id=$(node_id locked)
 site_fingerprint=$(fingerprint site)
