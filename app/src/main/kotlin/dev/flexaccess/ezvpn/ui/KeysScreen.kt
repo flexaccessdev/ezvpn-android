@@ -317,7 +317,7 @@ private fun ImportDialog(onDismiss: () -> Unit, onConfirm: (String, String) -> U
         text = {
             Column {
                 Text(
-                    "Paste a secret key generated elsewhere — copied from another device, or by \"flexaccess-keys generate-auth-key\" — to reuse its identity.",
+                    "Paste a secret key generated elsewhere — copied from another device, or by \"flexaccess-keys generate-client-key\" — to reuse its identity.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))

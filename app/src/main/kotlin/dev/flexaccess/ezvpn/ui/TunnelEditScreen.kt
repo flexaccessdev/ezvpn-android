@@ -194,8 +194,8 @@ fun TunnelEditScreen(
             Footnote(
                 "The fingerprint of the server's key. On every connection this device checks that the server " +
                     "proves that key before it sends its own public key and authentication proof. The server logs " +
-                    "it at startup; the operator can also print it with flexaccess-keys show-auth-key " +
-                    "--private-key-file <server-auth-key-file> --fingerprint.",
+                    "it at startup; the operator can also print it with flexaccess-keys show-server-key " +
+                    "--private-key-file <server-auth-key-file>.",
             )
             KeyPicker(keys, selectedKey, keysRead = keysUnread == null, onPick = { form = form.copy(authKeyId = it.id) })
             selectedKey?.let {
