@@ -2,6 +2,7 @@ package dev.flexaccess.ezvpn
 
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.flexaccess.ezvpn.tunnelcore.SecretKeyCheck
 import dev.flexaccess.ezvpn.tunnelcore.TunnelProfile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -76,7 +77,7 @@ object E2e {
     fun reset(): AuthKeyStore.Key {
         grantVpnConsent()
         disconnectAndWait()
-        val publicKeyId = AuthKey.publicKeyId(authKey)!!
+        val publicKeyId = (AuthKey.check(authKey) as SecretKeyCheck.Valid).publicKeyId
         // Each run's key is fresh, so a name of its own: no earlier run's key
         // (an interrupted run leaves the app installed) or the user's is in the way.
         val key = manager.authKeys.keys.value.firstOrNull { it.publicKeyId == publicKeyId }

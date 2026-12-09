@@ -21,6 +21,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.flexaccess.ezvpn.E2e.HOME_TEXT
 import dev.flexaccess.ezvpn.E2e.SITE
 import dev.flexaccess.ezvpn.E2e.SITE_IP
+import dev.flexaccess.ezvpn.tunnelcore.SecretKeyCheck
+import dev.flexaccess.ezvpn.tunnelcore.SecretKeyRefusal
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -116,18 +118,29 @@ class ScreensE2eTest {
         compose.onNodeWithTag("edit").performScrollTo().assertIsEnabled()
     }
 
+    /** The linked core's answers, through the JNI: which refusal a secret gets, and a key's ID. */
     @Test
-    fun aMistypedSecretIsRefusedWithTheCoresReason() {
-        // One character changed: the key's checksum no longer matches.
+    fun aRefusedSecretSaysWhetherItWasMistyped() {
         val secret = E2e.authKey
+        assertEquals(SecretKeyCheck.Valid(key.publicKeyId), AuthKey.check(" $secret\n"))
+        // One character changed: the key's checksum no longer matches.
         val mistyped = secret.dropLast(1) + if (secret.endsWith("A")) "B" else "A"
+        assertEquals(SecretKeyCheck.Refused(SecretKeyRefusal.MISTYPED), AuthKey.check(mistyped))
         val message = E2e.manager.authKeys.add("mistyped", mistyped).exceptionOrNull()?.message.orEmpty()
-        assertTrue(message, message.startsWith("Invalid secret key"))
-        assertTrue(message, message.contains("checksum does not match"))
-        assertTrue(message, !message.contains(mistyped))
+        assertEquals(SecretKeyRefusal.MISTYPED.message, message)
         // Something that is no key at all has no checksum to fail.
+        // Named by a label: a failure's message must not print a secret.
+        val notKeys = mapOf(
+            "nothing" to "",
+            "other text" to "not-a-secret",
+            "a public key ID" to key.publicKeyId,
+            "a secret one character short" to secret.dropLast(1),
+        )
+        for ((label, notAKey) in notKeys) {
+            assertEquals(label, SecretKeyCheck.Refused(SecretKeyRefusal.MALFORMED), AuthKey.check(notAKey))
+        }
         val other = E2e.manager.authKeys.add("mistyped", "not-a-secret").exceptionOrNull()?.message.orEmpty()
-        assertTrue(other, other.isNotEmpty() && !other.contains("checksum"))
+        assertEquals(SecretKeyRefusal.MALFORMED.message, other)
     }
 
     @Test

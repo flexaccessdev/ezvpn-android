@@ -41,8 +41,12 @@ object EzvpnNative {
     @JvmStatic external fun generateClientKey(): String
 
     /**
-     * The public key ID (`mldsa87-id:…`, the public key's SHA-384 and a checksum)
-     * of a secret key; throws for one that doesn't parse.
+     * What the core makes of a secret key, trimmed first:
+     * `{"public_key_id":"mldsa87-id:…"}` (the public key's SHA-384 and a
+     * checksum), or `{"refused":"mistyped"}` or `{"refused":"malformed"}` for
+     * text that is not a key (see `tunnelcore.SecretKeyCheck`). Throws only
+     * when the key library fails on a well-formed key, which says nothing
+     * about the key.
      */
     @JvmStatic external fun clientPublicKeyId(secret: String): String
 
