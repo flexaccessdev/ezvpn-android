@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,8 @@ fun KeysScreen(keys: List<AuthKeyStore.Key>, store: AuthKeyStore, onBack: () -> 
     var dialog by remember { mutableStateOf<KeyDialog?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    // Why the list on screen is not the whole stored one, if it isn't.
+    val unread by store.unread.collectAsState()
 
     // Key generation (native RNG) and every store write (keystore-encrypted
     // secret store) are blocking work: run them off the main thread and bring
@@ -77,7 +80,10 @@ fun KeysScreen(keys: List<AuthKeyStore.Key>, store: AuthKeyStore, onBack: () -> 
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
                 actions = {
                     Box {
-                        IconButton(onClick = { addMenu = true }) { Icon(Icons.Default.Add, contentDescription = "Add key") }
+                        // Refused anyway while the list is not the whole stored one.
+                        IconButton(onClick = { addMenu = true }, enabled = unread == null, modifier = Modifier.testTag("addKey")) {
+                            Icon(Icons.Default.Add, contentDescription = "Add key")
+                        }
                         DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
                             DropdownMenuItem(text = { Text("Generate new key…") }, onClick = { addMenu = false; dialog = KeyDialog.Generate })
                             DropdownMenuItem(text = { Text("Enter existing key…") }, onClick = { addMenu = false; dialog = KeyDialog.Import })
@@ -87,7 +93,26 @@ fun KeysScreen(keys: List<AuthKeyStore.Key>, store: AuthKeyStore, onBack: () -> 
             )
         },
     ) { padding ->
-        if (keys.isEmpty()) {
+        val notRead = unread
+        if (keys.isEmpty() && notRead != null) {
+            // Not "no auth keys": what is stored was not read.
+            Box(Modifier.fillMaxSize().padding(padding).padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Auth keys not read", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        notRead.message,
+                        modifier = Modifier.testTag("keysUnread"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (notRead == AuthKeyStore.Unread.Undecodable) {
+                        TextButton(onClick = { dialog = KeyDialog.Reset }, modifier = Modifier.testTag("resetKeys")) {
+                            Text("Reset key list…", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        } else if (keys.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding).padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("No auth keys", style = MaterialTheme.typography.titleMedium)
@@ -100,9 +125,12 @@ fun KeysScreen(keys: List<AuthKeyStore.Key>, store: AuthKeyStore, onBack: () -> 
             }
         } else {
             LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+                // Some keys were read and one was not.
+                notRead?.let { item { Footnote(it.message, color = MaterialTheme.colorScheme.tertiary) } }
                 items(keys, key = { it.id }) { key ->
                     KeyRow(
                         key,
+                        canChange = notRead == null,
                         onCopyPublicKeyId = { Clipboard.copy(context, "ezvpn public key ID", key.publicKeyId) },
                         onSharePublicKeyId = { ShareText.send(context, "ezvpn public key ID: ${key.name}", key.publicKeyId) },
                         onCopySecret = { dialog = KeyDialog.Export(key) },
@@ -122,7 +150,7 @@ fun KeysScreen(keys: List<AuthKeyStore.Key>, store: AuthKeyStore, onBack: () -> 
     }
 
     when (val d = dialog) {
-        null -> {}
+        null, KeyDialog.Reset -> {}
         KeyDialog.Generate -> NameDialog(
             title = "Name the new key",
             message = "Names only exist in this app's key list.",
@@ -175,6 +203,27 @@ fun KeysScreen(keys: List<AuthKeyStore.Key>, store: AuthKeyStore, onBack: () -> 
         )
     }
 
+    if (dialog == KeyDialog.Reset) {
+        AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text("Reset the key list?") },
+            text = {
+                Text(
+                    "What is stored can't be read as a key list, and is removed from this device. Add your keys again " +
+                        "afterwards: enter the ones exported elsewhere, or generate new ones. Profiles already saved keep " +
+                        "their own copy of the key they use.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    dialog = null
+                    runInBackground { store.reset() }
+                }) { Text("Reset key list", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
+        )
+    }
+
     errorMessage?.let { message ->
         AlertDialog(
             onDismissRequest = { errorMessage = null },
@@ -191,11 +240,15 @@ private sealed interface KeyDialog {
     data class Rename(val key: AuthKeyStore.Key) : KeyDialog
     data class Export(val key: AuthKeyStore.Key) : KeyDialog
     data class Delete(val key: AuthKeyStore.Key) : KeyDialog
+    data object Reset : KeyDialog
 }
 
 @Composable
 private fun KeyRow(
     key: AuthKeyStore.Key,
+    // Whether the list was read in full: renaming and deleting are writes,
+    // refused while it was not.
+    canChange: Boolean,
     onCopyPublicKeyId: () -> Unit,
     onSharePublicKeyId: () -> Unit,
     onCopySecret: () -> Unit,
@@ -222,8 +275,8 @@ private fun KeyRow(
                 DropdownMenuItem(text = { Text("Copy public key ID") }, onClick = { menu = false; onCopyPublicKeyId() }, modifier = Modifier.testTag("copyPublicKeyId"))
                 DropdownMenuItem(text = { Text("Share public key ID…") }, onClick = { menu = false; onSharePublicKeyId() }, modifier = Modifier.testTag("sharePublicKeyId"))
                 DropdownMenuItem(text = { Text("Copy secret key…") }, onClick = { menu = false; onCopySecret() })
-                DropdownMenuItem(text = { Text("Rename…") }, onClick = { menu = false; onRename() })
-                DropdownMenuItem(text = { Text("Delete…", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete() })
+                DropdownMenuItem(text = { Text("Rename…") }, onClick = { menu = false; onRename() }, enabled = canChange)
+                DropdownMenuItem(text = { Text("Delete…", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete() }, enabled = canChange)
             }
         }
     }

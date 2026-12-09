@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -109,10 +110,16 @@ fun TunnelEditScreen(
     // The profile keeps its own copy of the secret, so a key deleted from the
     // list still connects — but there is nothing to preselect and nothing to
     // re-save with, so say so instead of showing an empty picker.
-    val missingKeyNotice = if (form.authKeyId.isNotEmpty() && selectedKey == null) {
-        "The auth key this profile used is no longer in the key list. Pick a key before saving."
-    } else {
-        null
+    // While the list was not read in full the key may be stored all the same,
+    // so it is not called gone; and an empty picker is then not "no keys yet".
+    val keysUnread by manager.authKeys.unread.collectAsState()
+    val missingKeyNotice = when {
+        form.authKeyId.isNotEmpty() && selectedKey == null && keysUnread == null ->
+            "The auth key this profile used is no longer in the key list. Pick a key before saving."
+        form.authKeyId.isNotEmpty() && selectedKey == null ->
+            "The key list was not read in full, so the auth key this profile uses is not listed. " +
+                "Pick another key to save with, or leave the profile as it is."
+        else -> keysUnread?.message
     }
 
     fun save() {
@@ -190,7 +197,7 @@ fun TunnelEditScreen(
                     "it at startup; the operator can also print it with flexaccess-keys show-auth-key " +
                     "--private-key-file <server-auth-key-file> --fingerprint.",
             )
-            KeyPicker(keys, selectedKey, onPick = { form = form.copy(authKeyId = it.id) })
+            KeyPicker(keys, selectedKey, keysRead = keysUnread == null, onPick = { form = form.copy(authKeyId = it.id) })
             selectedKey?.let {
                 Footnote("Add this key's public key ID to the server's authorized_clients file.")
                 PublicKeyIdActions(it.name, it.publicKeyId, tagPrefix = "selectedKey")
@@ -309,12 +316,16 @@ private fun Field(
 }
 
 @Composable
-private fun KeyPicker(keys: List<AuthKeyStore.Key>, selected: AuthKeyStore.Key?, onPick: (AuthKeyStore.Key) -> Unit) {
+private fun KeyPicker(keys: List<AuthKeyStore.Key>, selected: AuthKeyStore.Key?, keysRead: Boolean, onPick: (AuthKeyStore.Key) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().testTag("authKeyPicker"), enabled = keys.isNotEmpty()) {
             Text(
-                selected?.let { "Auth key: ${it.name}" } ?: if (keys.isEmpty()) "No auth keys yet" else "Choose an auth key…",
+                selected?.let { "Auth key: ${it.name}" } ?: when {
+                    keys.isNotEmpty() -> "Choose an auth key…"
+                    keysRead -> "No auth keys yet"
+                    else -> "Auth keys not read"
+                },
                 modifier = Modifier.weight(1f),
             )
             Icon(Icons.Default.ArrowDropDown, contentDescription = null)

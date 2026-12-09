@@ -1,5 +1,6 @@
 package dev.flexaccess.ezvpn
 
+import dev.flexaccess.ezvpn.tunnelcore.SecretKeyCheck
 import org.json.JSONObject
 
 /**
@@ -26,28 +27,17 @@ object AuthKey {
     }
 
     /**
-     * The public key ID of `secret`'s key, or null when it isn't a valid
-     * secret key (the native side throws for an unparsable secret; a failure
-     * to reach it at all is treated the same way, as in [generate]).
+     * What the core makes of `secret`, which it trims first: its public key
+     * ID, or which refusal it gets — that makes this the validator for a
+     * pasted key. The core says which; nothing is read out of a message. A
+     * check that itself failed (the native call threw: the key library on a
+     * well-formed key, or it came back with nothing) is
+     * [SecretKeyCheck.Failed], never a refusal, so a stored key is not taken
+     * for something that is no key.
      */
-    fun publicKeyId(secret: String): String? = derivePublicKeyId(secret).getOrNull()
-
-    /**
-     * [publicKeyId], keeping the failure. For a secret the core refuses it is
-     * the native side's [IllegalStateException], whose message is the core's
-     * reason (a mistyped character fails the key's checksum, say) and never
-     * repeats the secret; see [refusalReason].
-     */
-    fun derivePublicKeyId(secret: String): Result<String> {
-        if (secret.isEmpty()) return Result.failure(IllegalArgumentException())
-        return runCatching { EzvpnNative.clientPublicKeyId(secret) }
+    fun check(secret: String): SecretKeyCheck = try {
+        SecretKeyCheck.decode(EzvpnNative.clientPublicKeyId(secret))
+    } catch (e: RuntimeException) {
+        SecretKeyCheck.failed(e.message)
     }
-
-    /**
-     * The core's reason in a [derivePublicKeyId] failure, or null when there
-     * is none to give: an empty secret, or a native library that could not be
-     * reached.
-     */
-    fun refusalReason(failure: Throwable): String? =
-        (failure as? IllegalStateException)?.message?.takeIf { it.isNotEmpty() }
 }

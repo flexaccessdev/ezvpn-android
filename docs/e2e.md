@@ -107,7 +107,7 @@ a plain `./gradlew connectedAndroidTest` passes without servers.
   detail screen, see it connected with its routes and connection path,
   disconnect;
 - the key list shows each key's public key ID and copies it;
-- a pasted secret with a mistyped character is refused with the core's reason;
+- the linked core says which refusal a pasted secret gets, mistyped or not a key, and the key list says so;
 - the list's switch connects and disconnects;
 - the QUIC address discovery switch is off-limits without custom relays and
   saves off with one;
