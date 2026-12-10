@@ -40,11 +40,11 @@ port 53 — plus uv, curl and internet access.
 
 The servers and the app speak one protocol version and keep no backward
 compatibility, so the servers are the release of the tag the app's libezvpn
-comes from (`ezvpn-linux-<arch>`), and `flexaccess-keys` at the tag that
+comes from (`ezvpn-linux-<arch>.gz`), and `flexaccess-keys` at the tag that
 release's `Cargo.lock` pins (ezvpn takes the key format through
 flexaccess-iroh). Each is downloaded once per tag into
 `build/e2e/releases` and checked against the sha256 digest GitHub reports for
-the asset. With `EZVPN_LOCAL_JNILIBS=1` the app links the local core build, so
+the asset, then unpacked. With `EZVPN_LOCAL_JNILIBS=1` the app links the local core build, so
 the server is built from the sibling `../ezvpn` working tree instead (into
 `build/e2e/tools`, which needs cargo).
 
