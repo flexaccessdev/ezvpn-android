@@ -72,7 +72,7 @@ class TunnelProfileFormTest {
     }
 
     @Test
-    fun tokenNeedsTlsRelays() {
+    fun tokenNeedsTlsOffTheDevice() {
         val e = assertThrows(TunnelProfileFormException.RelayTokenWithoutTls::class.java) {
             valid.copy(relayUrls = "https://a.example/, http://b.example/").makeSubmission(id)
         }
@@ -85,6 +85,32 @@ class TunnelProfileFormTest {
         }
         // wss:// qualifies too, and schemes compare case-insensitively.
         assertEquals("tok", valid.copy(relayUrls = "wss://a.example/, HTTPS://b.example/").makeSubmission(id).relayAuthToken)
+        // So does http:// or ws:// on this device: a loopback address or localhost.
+        assertEquals(
+            "tok",
+            valid.copy(
+                relayUrls = "http://localhost:3340, HTTP://LocalHost./, ws://127.0.0.1:3340/, http://127.9.8.7/, " +
+                    "http://[::1]:3340/, http://[0:0:0:0:0:0:0:1]/, https://a.example/",
+            ).makeSubmission(id).relayAuthToken,
+        )
+        // Plain HTTP anywhere else is not, and neither is a name that only
+        // looks local.
+        for (url in listOf(
+            "http://192.0.2.7:3340",
+            "http://0.0.0.0:3340",
+            "http://[::]:3340",
+            "http://[::ffff:127.0.0.1]/",
+            "http://[2001:db8::7]:3340",
+            "http://localhost.example.com",
+            "http://127.0.0.1.example.com",
+            "http://256.0.0.1/",
+            "htp://127.0.0.1:3340",
+        )) {
+            val err = assertThrows(url, TunnelProfileFormException.RelayTokenWithoutTls::class.java) {
+                valid.copy(relayUrls = "http://localhost:3340, $url").makeSubmission(id)
+            }
+            assertTrue(err.message!!, "$url is neither" in err.message!!)
+        }
         // Without a token a plain-HTTP relay is fine.
         assertEquals(
             listOf("http://a.example/"),

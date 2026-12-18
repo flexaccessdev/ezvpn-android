@@ -1,5 +1,10 @@
 package dev.flexaccess.ezvpn.tunnelcore
 
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.URI
+import java.net.URISyntaxException
+import java.net.UnknownHostException
 import java.util.UUID
 
 /**
@@ -57,10 +62,10 @@ data class TunnelProfileForm(
         if (relayToken.isNotEmpty() && relayUrlList.isEmpty()) {
             throw TunnelProfileFormException.RelayTokenWithoutRelays
         }
-        // The core sends the token only over TLS: it refuses the session when
-        // any relay URL is not https:// or wss://.
+        // The core sends the token only over TLS, or to a relay on the same
+        // device: it refuses the session when any relay URL is neither.
         if (relayToken.isNotEmpty()) {
-            relayUrlList.firstOrNull { !isTlsRelayUrl(it) }?.let {
+            relayUrlList.firstOrNull { !takesRelayToken(it) }?.let {
                 throw TunnelProfileFormException.RelayTokenWithoutTls(it)
             }
         }
@@ -109,11 +114,42 @@ data class TunnelProfileForm(
             value.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
         /**
-         * Whether [url]'s scheme is https or wss, the core's rule for relay URLs
-         * that may carry the relay token (schemes compare case-insensitively).
+         * Whether [url] may carry the relay token, the core's rule: an https or
+         * wss relay URL, or an http or ws one on this device — a loopback IP
+         * address (127.0.0.0/8, ::1) or localhost, where the token never
+         * leaves the device. Schemes and localhost compare case-insensitively.
          */
-        private fun isTlsRelayUrl(url: String): Boolean =
-            url.substringBefore("://", missingDelimiterValue = "").lowercase() in setOf("https", "wss")
+        private fun takesRelayToken(url: String): Boolean =
+            when (url.substringBefore("://", missingDelimiterValue = "").lowercase()) {
+                "https", "wss" -> true
+                "http", "ws" -> isOnThisDevice(url)
+                else -> false
+            }
+
+        private val IPV4 = Regex("(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})")
+
+        private fun isOnThisDevice(url: String): Boolean {
+            val host = try {
+                URI(url).host
+            } catch (_: URISyntaxException) {
+                null
+            } ?: return false
+            // An IPv6 host is written in brackets; parsing that literal never
+            // looks up a name.
+            if (host.startsWith("[") && host.endsWith("]")) {
+                val address = try {
+                    InetAddress.getByName(host.substring(1, host.length - 1))
+                } catch (_: UnknownHostException) {
+                    null
+                }
+                return address is Inet6Address && address.isLoopbackAddress
+            }
+            IPV4.matchEntire(host)?.let { ipv4 ->
+                val octets = ipv4.groupValues.drop(1).map { it.toInt() }
+                return octets.all { it <= 255 } && octets[0] == 127
+            }
+            return host.removeSuffix(".").equals("localhost", ignoreCase = true)
+        }
     }
 }
 
@@ -134,7 +170,10 @@ sealed class TunnelProfileFormException(message: String) : Exception(message) {
     object RelayTokenWithoutRelays :
         TunnelProfileFormException("A relay token requires at least one relay URL.")
     class RelayTokenWithoutTls(url: String) :
-        TunnelProfileFormException("A relay token is only sent over https:// or wss:// relay URLs, and $url is neither.")
+        TunnelProfileFormException(
+            "A relay token is only sent over https:// or wss:// relay URLs, or http:// or ws:// ones on this " +
+                "device (a loopback address or localhost), and $url is neither.",
+        )
     object QuicAddrDiscoveryOffWithoutRelays :
         TunnelProfileFormException("QUIC address discovery can only be turned off with at least one relay URL.")
 }

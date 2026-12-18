@@ -112,8 +112,9 @@ a plain `./gradlew connectedAndroidTest` passes without servers.
 - the QUIC address discovery switch is off-limits without custom relays and
   saves off with one;
 - a relay token is refused with a relay URL that is not `https://` or
-  `wss://`: the error names it on the relay URLs, scrolled into view on save,
-  and the profile saves once every relay URL is.
+  `wss://`, nor `http://` or `ws://` on the device: the error names it on the
+  relay URLs, scrolled into view on save, and the profile saves once every
+  relay URL is.
 
 ## When a test fails
 
