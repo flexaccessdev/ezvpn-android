@@ -214,14 +214,16 @@ class ScreensE2eTest {
         compose.onNodeWithTag("authKey:${key.name}").performClick()
         compose.onNodeWithTag("relayUrls").performScrollTo().performTextInput("https://relay.example/, http://plain.example/")
         compose.onNodeWithTag("relayAuthToken").performScrollTo().performTextInput("shared-secret")
-        // The core sends the token only over TLS, so the form refuses the
-        // plain-HTTP relay by name, on the relay URLs. Saved from further down
-        // the form, the error is scrolled into view, every time.
+        // The core sends the token only over TLS or to a relay on the device,
+        // so the form refuses the plain-HTTP relay elsewhere by name, on the
+        // relay URLs. Saved from further down the form, the error is scrolled
+        // into view, every time.
         repeat(2) { attempt ->
             compose.onNodeWithTag("dnsMatchDomains").performScrollTo()
             compose.onNodeWithTag("save").performClick()
             compose.onNodeWithTag("relayUrlsError", useUnmergedTree = true).assertTextEquals(
-                "A relay token is only sent over https:// or wss:// relay URLs, and http://plain.example/ is neither.",
+                "A relay token is only sent over https:// or wss:// relay URLs, or http:// or ws:// ones on this " +
+                    "device (a loopback address or localhost), and http://plain.example/ is neither.",
             )
             // On screen: a node scrolled out of the form's viewport has empty bounds.
             val shown = compose.onNodeWithTag("relayUrlsError", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow

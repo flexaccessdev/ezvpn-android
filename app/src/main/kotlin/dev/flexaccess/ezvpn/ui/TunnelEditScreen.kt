@@ -98,7 +98,7 @@ fun TunnelEditScreen(
     LaunchedEffect(fingerprintFailures) {
         if (fingerprintFailures > 0) fingerprintInView.bringIntoView()
     }
-    // Likewise a relay token with a relay URL that is not https:// or wss://,
+    // Likewise a relay token with a relay URL that may not carry it,
     // reported on the relay URLs.
     var relayUrlsError by rememberSaveable { mutableStateOf<String?>(null) }
     val relayUrlsInView = remember { BringIntoViewRequester() }
@@ -225,7 +225,7 @@ fun TunnelEditScreen(
                     relayUrlsError = null
                 },
                 tag = "relayAuthToken",
-                hint = "optional, custom https:// or wss:// relays only",
+                hint = "optional, custom https:// or wss:// relays, or http:// on localhost",
                 secret = true,
                 enabled = form.relayUrls.isNotBlank() || form.relayAuthToken.isNotEmpty(),
             )
