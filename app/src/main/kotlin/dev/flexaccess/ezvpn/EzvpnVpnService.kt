@@ -206,11 +206,19 @@ class EzvpnVpnService : VpnService() {
      * worker continues in [afterConnect]. Also how a `reconfigure` connects
      * afresh, on the same session.
      */
-    private fun beginConnect(session: Session, profile: TunnelProfile, authKey: String, cm: ConnectivityManager) {
+    private fun beginConnect(
+        session: Session,
+        profile: TunnelProfile,
+        authKey: String,
+        cm: ConnectivityManager,
+        networks: Set<String> = underlyingNetworks(cm),
+    ) {
         // The connect waits for an unreachable server, and its endpoint takes
         // the networks as they are now: a change meanwhile starts it again
-        // (see [recheck]), so the networks are watched from here on.
-        session.connectNetworks = underlyingNetworks(cm)
+        // (see [recheck]), so the networks are watched from here on. A
+        // reconnect afresh passes the snapshot its held interface was planned
+        // from, so a change since then counts too.
+        session.connectNetworks = networks
         connectsBegun.incrementAndGet()
         if (session.watch == null) {
             session.watch = NetworkWatch(cm) {
@@ -499,19 +507,34 @@ class EzvpnVpnService : VpnService() {
         session.poll = null
         EzvpnNative.stop(session.handle)
         session.handle = 0L
-        session.net = null
         manager.onReconnecting(reason)
         val cm = connectivity
         if (cm == null) {
             teardown(session, "The connectivity service is unavailable.")
             return
         }
+        // Hold the routes planned for the networks the device is on now, from
+        // the last session's addresses (the new one's replace them when it
+        // lands): the device may have moved since that plan was made. The
+        // snapshot comes first, so a change while planning is one it misses.
+        val networks = underlyingNetworks(cm)
+        session.net?.let { net ->
+            val (plan, standby) = TunnelPlan.forNetworks(net, profile, AndroidLocalNetworks.current(cm))
+            session.plan = plan
+            session.standby = standby
+        }
         val held = holdInterface(session, profile, cm)
         if (held == null) {
-            beginConnect(session, profile, authKey, cm)
+            beginConnect(session, profile, authKey, cm, networks)
         } else {
             whenPublished(session, cm, held.toSet(), SystemClock.elapsedRealtime()) {
-                beginConnect(session, profile, authKey, cm)
+                // The networks changed while the held interface's resolvers
+                // were being published: hold it again for the new ones.
+                if (underlyingNetworks(cm) != networks) {
+                    reconnectAfresh(session, profile, authKey, "the networks changed during the reconnect")
+                } else {
+                    beginConnect(session, profile, authKey, cm, networks)
+                }
             }
         }
     }

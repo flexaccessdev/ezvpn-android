@@ -120,6 +120,10 @@ otherwise):
   server is back), and a connect after that comes up once the server is back;
 - turning Wi-Fi off during the wait ends the connect and begins it again on
   cellular, which is the one that comes up once the server is back.
+- `StandbyE2eTest` also covers a connect afresh waiting for a down server:
+  each Wi-Fi change during the wait holds the interface again, planned for
+  the new networks (no route to the Wi-Fi address on Wi-Fi, the full routes
+  off it), and the session comes up on standby once the server is back.
 
 `ScreensE2eTest`, the screens (Compose test rule):
 - add a profile in the editor (the picked key shown by its public key ID,
