@@ -167,7 +167,7 @@ class TunnelsManager(context: Context) {
         _state.update { TunnelState(profileId = id, status = TunnelStatus.CONNECTING, pendingProfileId = it.pendingProfileId) }
     }
 
-    internal fun onConnected(id: UUID, info: TunnelRuntimeInfo) {
+    internal fun onConnected(id: UUID, info: TunnelRuntimeInfo, standby: String?) {
         profileStore.lastProfileId = id
         _state.update {
             it.copy(
@@ -178,9 +178,15 @@ class TunnelsManager(context: Context) {
                 connectedAtMillis = it.connectedAtMillis.takeIf { _ -> it.status == TunnelStatus.RECONNECTING }
                     ?: SystemClock.elapsedRealtime(),
                 reconnectReason = null,
+                standbyReason = standby,
                 lastError = null,
             )
         }
+    }
+
+    /** The interface was rebuilt for new networks: standby, resume, or new local exclusions. */
+    internal fun onInterfaceChanged(info: TunnelRuntimeInfo, standby: String?) {
+        _state.update { if (it.status.isUp) it.copy(runtimeInfo = info, standbyReason = standby) else it }
     }
 
     internal fun onReconnecting(reason: String) {

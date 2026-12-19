@@ -8,8 +8,6 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
-import android.os.Handler
-import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.system.ErrnoException
@@ -19,7 +17,6 @@ import android.util.Log
 import dev.flexaccess.ezvpn.tunnelcore.DnsProxy
 import dev.flexaccess.ezvpn.tunnelcore.DnsProxyRequest
 import dev.flexaccess.ezvpn.tunnelcore.IpLiteral
-import dev.flexaccess.ezvpn.tunnelcore.LocalNetworks
 import dev.flexaccess.ezvpn.tunnelcore.NetworkConfig
 import dev.flexaccess.ezvpn.tunnelcore.RunState
 import dev.flexaccess.ezvpn.tunnelcore.TunnelConfigJson
@@ -28,7 +25,6 @@ import dev.flexaccess.ezvpn.tunnelcore.TunnelProfile
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.util.UUID
-import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -50,6 +46,16 @@ import kotlin.concurrent.thread
  * connects afresh on a new one, as the Apple extension does. An `ended` state
  * tears the session down.
  *
+ * The session rides through network changes, as on the Apple app and the
+ * desktop client: a [NetworkWatch] tells the core (Android gives iroh no way
+ * to watch the networks itself) and re-plans the interface. While a
+ * split-tunnel route overlaps a network the device is on, the session stands
+ * by on an interface with its addresses only ([TunnelPlan.standby]); it
+ * resumes on its own once the overlap is gone. Android changes an
+ * interface's routes only by establishing a new one, so each change
+ * establishes the new interface and moves the running session onto it
+ * ([EzvpnNative.swapTun]).
+ *
  * Everything that touches the session runs on one worker thread, so stop,
  * the connect continuation, the state poll, and path queries never race
  * into a double `stop` (which would double-free the handle). The blocking
@@ -69,10 +75,18 @@ class EzvpnVpnService : VpnService() {
         /** What [tun] was established from. */
         var plan: TunnelPlan? = null
         var stopRequested = false
-        var monitor: NetworkMonitor? = null
+        var watch: NetworkWatch? = null
+        /** The pending re-plan after a burst of network callbacks. */
+        var recheck: ScheduledFuture<*>? = null
         var poll: ScheduledFuture<*>? = null
         /** Whether the last poll saw the core reconnecting. */
         var reconnecting = false
+        /** What the server assigned to the current handle. */
+        var net: NetworkConfig? = null
+        /** Why [plan] is the standby plan, or null when it is the full one. */
+        var standby: String? = null
+        /** The underlying resolvers the split-DNS forwarder was given at connect. */
+        var dnsFallback: List<String> = emptyList()
     }
 
     private lateinit var manager: TunnelsManager
@@ -89,8 +103,8 @@ class EzvpnVpnService : VpnService() {
 
     /**
      * Run [block] on the worker. False once the service is destroyed and the
-     * worker shut down: a network callback, the network monitor's settle
-     * timer or a connect can still land after that, and has nothing to do.
+     * worker shut down: a network callback or a connect can still land
+     * after that, and has nothing to do.
      */
     private fun post(block: () -> Unit): Boolean = try {
         worker.execute(block)
@@ -99,9 +113,6 @@ class EzvpnVpnService : VpnService() {
         Log.i(TAG, "service gone, dropped a late task")
         false
     }
-
-    /** [post] as an [Executor], for the network monitor. */
-    private val onWorker = Executor { post { it.run() } }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val id = intent?.getStringExtra(EXTRA_PROFILE_ID)?.let { runCatching { UUID.fromString(it) }.getOrNull() }
@@ -174,21 +185,14 @@ class EzvpnVpnService : VpnService() {
             teardown(session, "The profile has no auth key; edit it and pick one.")
             return
         }
-        // Refuse to start when a configured split-tunnel prefix overlaps the
-        // network the device is on: routing the local subnet into the tunnel
-        // would cut off on-link hosts, including the gateway carrying the
-        // tunnel's own underlay traffic. Full-tunnel routes are exempt: the
-        // plan keeps the local networks off the tunnel instead.
         val cm = connectivity
         if (cm == null) {
             teardown(session, "The connectivity service is unavailable.")
             return
         }
-        LocalNetworks.splitTunnelConflict(profile.routes, profile.routes6, AndroidLocalNetworks.current(cm))?.let {
-            Log.e(TAG, it)
-            teardown(session, it)
-            return
-        }
+        // An overlap with the network the device is on is checked after the
+        // handshake, for the families the server assigned: the session then
+        // comes up on standby rather than refusing to start.
         beginConnect(session, profile, authKey, cm)
     }
 
@@ -220,6 +224,7 @@ class EzvpnVpnService : VpnService() {
         } else {
             null
         }
+        session.dnsFallback = dnsProxy?.fallbackServers.orEmpty()
 
         val configJson = TunnelConfigJson.build(profile, authKey, relayToken, dnsProxy)
         thread(name = "ezvpn-connect") {
@@ -255,36 +260,31 @@ class EzvpnVpnService : VpnService() {
             teardown(session, "Bad network config from the server: $result")
             return
         }
+        val cm = connectivity
+        if (cm == null) {
+            teardown(session, "The connectivity service is unavailable.")
+            return
+        }
         // The on-link subnets are read now, before this session's interface
-        // exists (a VPN network is skipped anyway). A new or lost network
-        // after this disconnects; a subnet change on the same network is not
-        // followed (see TunnelPlan).
-        val locals = connectivity?.let { cm -> AndroidLocalNetworks.current(cm).map { it.prefix } }.orEmpty()
-        val plan = TunnelPlan.from(net, profile, locals)
+        // exists (a VPN network is skipped anyway), and again on every
+        // network change ([recheck]).
+        val (plan, standby) = TunnelPlan.forNetworks(net, profile, AndroidLocalNetworks.current(cm))
         plan.warnings.forEach { Log.w(TAG, it) }
         if (plan.remoteAddress == null) {
             teardown(session, "The server assigned no address.")
             return
         }
-
-        val builder = interfaceBuilder(profile, plan, plan.dnsServers.map { InetAddresses.parseNumericAddress(it) })
+        standby?.let { Log.w(TAG, "standing by: $it") }
 
         // On a reconnect afresh the previous interface is still up: the new
         // one replaces it, and the old fd is closed only after that, so the
         // routes never fall back to the underlying network in between.
-        val tun = try {
-            builder.establish()
-        } catch (e: Exception) {
-            teardown(session, "Couldn't establish the VPN interface: ${e.message}")
-            return
-        }
-        if (tun == null) {
-            teardown(session, "VPN permission is missing — connect from the app to grant it.")
-            return
-        }
+        val tun = establishInterface(session, profile, plan) ?: return
         session.tun?.let { old -> runCatching { old.close() } }
         session.tun = tun
         session.plan = plan
+        session.net = net
+        session.standby = standby
 
         try {
             EzvpnNative.run(handle, tun.fd)
@@ -293,17 +293,9 @@ class EzvpnVpnService : VpnService() {
             return
         }
         Log.i(TAG, "tunnel running on fd ${tun.fd}")
-        val cm = connectivity
-        if (cm == null) {
-            teardown(session, "The connectivity service is unavailable.")
-            return
-        }
-        if (session.monitor == null) {
-            session.monitor = NetworkMonitor(cm, onWorker) { reason ->
-                val s = current ?: return@NetworkMonitor
-                if (s !== session) return@NetworkMonitor
-                Log.i(TAG, "$reason, disconnecting")
-                teardown(session, "Network changed ($reason), disconnected.")
+        if (session.watch == null) {
+            session.watch = NetworkWatch(cm) {
+                post { scheduleRecheck(session, profile, authKey) }
             }.also { it.start() }
         }
         session.reconnecting = false
@@ -313,7 +305,86 @@ class EzvpnVpnService : VpnService() {
             // The service is being destroyed; its queued teardown follows.
             return
         }
-        manager.onConnected(profile.id, plan.runtimeInfo())
+        manager.onConnected(profile.id, plan.runtimeInfo(), standby)
+    }
+
+    /**
+     * An interface for [plan], or null once the session is torn down because
+     * it could not be established. The caller closes the previous one after
+     * moving the session onto this.
+     */
+    private fun establishInterface(session: Session, profile: TunnelProfile, plan: TunnelPlan): ParcelFileDescriptor? {
+        val builder = interfaceBuilder(profile, plan, plan.dnsServers.map { InetAddresses.parseNumericAddress(it) })
+        val tun = try {
+            builder.establish()
+        } catch (e: Exception) {
+            teardown(session, "Couldn't establish the VPN interface: ${e.message}")
+            return null
+        }
+        if (tun == null) {
+            teardown(session, "VPN permission is missing — connect from the app to grant it.")
+            return null
+        }
+        return tun
+    }
+
+    /**
+     * Re-plan [RECHECK_MILLIS] after the last of a burst of network
+     * callbacks (a Wi-Fi handover reports the loss, the new network and its
+     * link properties one by one). Worker thread.
+     */
+    private fun scheduleRecheck(session: Session, profile: TunnelProfile, authKey: String) {
+        if (current !== session) return
+        session.recheck?.cancel(false)
+        session.recheck = try {
+            worker.schedule({ recheck(session, profile, authKey) }, RECHECK_MILLIS, TimeUnit.MILLISECONDS)
+        } catch (e: RejectedExecutionException) {
+            null
+        }
+    }
+
+    /**
+     * The networks changed: tell the core, then re-plan the interface for the
+     * networks the device is on now (standby, resume, a full tunnel's local
+     * exclusions) and move the session onto a new interface when the plan
+     * differs. Under split DNS a change of the underlying resolvers connects
+     * afresh instead, since the forwarder took its fallback resolvers at
+     * connect. Worker thread; skipped while no handle runs (a reconnect afresh
+     * plans anew when it lands).
+     */
+    private fun recheck(session: Session, profile: TunnelProfile, authKey: String) {
+        session.recheck = null
+        if (current !== session || session.handle == 0L) return
+        val net = session.net ?: return
+        val cm = connectivity ?: return
+        runCatching { EzvpnNative.networkChanged(session.handle) }
+        if (DnsProxy.isEnabled(profile)) {
+            val fallback = underlyingDnsServers(cm)
+            if (fallback.isNotEmpty() && fallback != session.dnsFallback) {
+                reconnectAfresh(session, profile, authKey, "the underlying resolvers changed to $fallback")
+                return
+            }
+        }
+        val (plan, standby) = TunnelPlan.forNetworks(net, profile, AndroidLocalNetworks.current(cm))
+        if (plan == session.plan && standby == session.standby) return
+        val tun = establishInterface(session, profile, plan) ?: return
+        try {
+            EzvpnNative.swapTun(session.handle, tun.fd)
+        } catch (e: IllegalStateException) {
+            runCatching { tun.close() }
+            teardown(session, "Couldn't move the tunnel to the new interface: ${e.message}")
+            return
+        }
+        session.tun?.let { old -> runCatching { old.close() } }
+        session.tun = tun
+        session.plan = plan
+        when {
+            standby != null && session.standby == null -> Log.w(TAG, "standing by: $standby")
+            standby == null && session.standby != null -> Log.i(TAG, "overlap gone, routes restored")
+            else -> Log.i(TAG, "interface re-planned for the new networks")
+        }
+        session.standby = standby
+        manager.onInterfaceChanged(plan.runtimeInfo(), standby)
     }
 
     /** One look at the run loop's state. Worker thread. */
@@ -336,22 +407,25 @@ class EzvpnVpnService : VpnService() {
                 manager.onReconnecting(state.reason)
             }
             is RunState.Ended -> teardown(session, state.error ?: "The tunnel was closed.")
-            is RunState.Reconfigure -> reconnectAfresh(session, profile, authKey, state.change)
+            is RunState.Reconfigure ->
+                reconnectAfresh(session, profile, authKey, "the server changed network settings: ${state.change}")
         }
     }
 
     /**
-     * The server handed back different network settings, so the interface is
-     * stale: stop the handle and connect again, keeping the interface (and so
-     * the routes) up until the new one replaces it.
+     * The interface is stale (the server handed back different network
+     * settings), or the split-DNS forwarder's resolvers are: stop the handle
+     * and connect again, keeping the interface (and so the routes) up until
+     * the new one replaces it.
      */
-    private fun reconnectAfresh(session: Session, profile: TunnelProfile, authKey: String, change: String) {
-        Log.i(TAG, "server changed network settings, reconnecting afresh: $change")
+    private fun reconnectAfresh(session: Session, profile: TunnelProfile, authKey: String, reason: String) {
+        Log.i(TAG, "reconnecting afresh: $reason")
         session.poll?.cancel(false)
         session.poll = null
         EzvpnNative.stop(session.handle)
         session.handle = 0L
-        manager.onReconnecting(change)
+        session.net = null
+        manager.onReconnecting(reason)
         val cm = connectivity
         if (cm == null) {
             teardown(session, "The connectivity service is unavailable.")
@@ -458,8 +532,10 @@ class EzvpnVpnService : VpnService() {
         session.stopRequested = true
         session.poll?.cancel(false)
         session.poll = null
-        session.monitor?.stop()
-        session.monitor = null
+        session.recheck?.cancel(false)
+        session.recheck = null
+        session.watch?.stop()
+        session.watch = null
         if (session.handle != 0L) {
             manager.onDisconnecting()
             EzvpnNative.stop(session.handle)
@@ -470,6 +546,8 @@ class EzvpnVpnService : VpnService() {
         runCatching { session.tun?.close() }
         session.tun = null
         session.plan = null
+        session.net = null
+        session.standby = null
         current = null
         Log.i(TAG, "tunnel stopped" + (error?.let { ": $it" } ?: ""))
         manager.onDisconnected(session.profileId, error)
@@ -537,59 +615,23 @@ class EzvpnVpnService : VpnService() {
     }
 
     /**
-     * Watches the physical networks while the tunnel runs and asks for a
-     * disconnect when the one the tunnel rides on changes — the same policy as
-     * the Apple app (the session is not migrated; the user reconnects). The
-     * callback's initial burst of `onAvailable` calls records the baseline;
-     * after that, a new Wi-Fi/Ethernet network, or the loss of a baseline
-     * network, is a change. Cellular appearing next to Wi-Fi, or a lingering
-     * cellular link dropping while Wi-Fi stays, does not move the default
-     * network and is ignored.
+     * Watches the physical networks while the tunnel runs and reports every
+     * change: a network appearing or going away, or one's link properties
+     * changing (a new subnet on the same Wi-Fi). Our own VPN network is not
+     * watched. The callbacks arrive on the system's connectivity thread;
+     * [onChange] hands them to the worker. The registration's first burst
+     * reports the networks already there, which re-plans to the same plan.
      */
-    private class NetworkMonitor(
+    private class NetworkWatch(
         private val cm: ConnectivityManager,
-        private val worker: Executor,
-        private val onChange: (String) -> Unit,
+        private val onChange: () -> Unit,
     ) {
-        private val baseline = HashMap<Network, String>()
-        private var settled = false
-        private var stopped = false
-        private val handler = Handler(Looper.getMainLooper())
-        private val settle = Runnable {
-            worker.execute {
-                if (stopped) return@execute
-                settled = true
-                Log.i(TAG, "network baseline: ${baseline.values.sorted().joinToString(",")}")
-            }
-        }
-
         private val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                worker.execute {
-                    if (stopped) return@execute
-                    val kind = transport(network)
-                    if (!settled) {
-                        baseline[network] = kind
-                        return@execute
-                    }
-                    if (baseline.containsKey(network)) return@execute
-                    if (kind == "cellular" && baseline.values.any { it != "cellular" }) {
-                        baseline[network] = kind
-                        return@execute
-                    }
-                    onChange("new $kind network")
-                }
-            }
+            override fun onAvailable(network: Network) = onChange()
 
-            override fun onLost(network: Network) {
-                worker.execute {
-                    if (stopped) return@execute
-                    val kind = baseline.remove(network) ?: return@execute
-                    if (!settled) return@execute
-                    if (kind == "cellular" && baseline.values.any { it != "cellular" }) return@execute
-                    onChange("$kind network lost")
-                }
-            }
+            override fun onLost(network: Network) = onChange()
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = onChange()
         }
 
         fun start() {
@@ -601,33 +643,19 @@ class EzvpnVpnService : VpnService() {
                 .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
                 .build()
             cm.registerNetworkCallback(request, callback)
-            handler.postDelayed(settle, SETTLE_MILLIS)
         }
 
         fun stop() {
-            stopped = true
-            handler.removeCallbacks(settle)
             runCatching { cm.unregisterNetworkCallback(callback) }
-        }
-
-        private fun transport(network: Network): String {
-            val caps = cm.getNetworkCapabilities(network) ?: return "unknown"
-            return when {
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
-                else -> "unknown"
-            }
-        }
-
-        private companion object {
-            const val SETTLE_MILLIS = 1500L
         }
     }
 
     companion object {
         private const val TAG = "ezvpn"
         private const val POLL_MILLIS = 1000L
+
+        /** How long the network callbacks must be quiet before a re-plan. */
+        private const val RECHECK_MILLIS = 1000L
 
         /** How long a reconnect afresh waits for the held interface's DNS to show. */
         private const val HOLD_PUBLISH_MILLIS = 2000L

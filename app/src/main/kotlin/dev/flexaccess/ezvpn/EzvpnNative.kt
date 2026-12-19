@@ -13,7 +13,9 @@ import android.content.Context
  *  1. [connect] — connect + handshake (blocks; call off the main thread);
  *     [networkConfig] then has what the server assigned.
  *  2. [run] — hand the `VpnService.Builder.establish()` fd to the data loop.
- *     A lost session is reconnected in place; [state] reports it.
+ *     A lost session is reconnected in place; [state] reports it. [swapTun]
+ *     moves it onto a newly established interface, [networkChanged] reports
+ *     a network change.
  *  3. [stop] — exactly once per successful connect, and never while another
  *     call on the handle is in flight ([EzvpnVpnService] makes every call on
  *     a handle from its one session thread).
@@ -58,6 +60,17 @@ object EzvpnNative {
 
     /** Start the data loop on the fd (dup'ed before this returns). */
     @JvmStatic external fun run(handle: Long, tunFd: Int)
+
+    /**
+     * Move the running loop onto the fd of a newly established interface (the
+     * way to change routes on Android); the session carries on. The fd is
+     * dup'ed before this returns, so the caller may then close it and the
+     * previous one. Throws when the loop is not running.
+     */
+    @JvmStatic external fun swapTun(handle: Long, tunFd: Int)
+
+    /** Tell the core the device's networks changed, so iroh re-probes its paths now. */
+    @JvmStatic external fun networkChanged(handle: Long)
 
     /**
      * The run loop's latest state:

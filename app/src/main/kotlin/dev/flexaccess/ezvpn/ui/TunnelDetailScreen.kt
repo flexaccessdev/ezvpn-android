@@ -86,14 +86,19 @@ fun TunnelDetailScreen(
         ) {
             SectionTitle("Status")
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatusDot(if (waiting) TunnelStatus.CONNECTING.indicatorColor else status.indicatorColor)
-                Text(if (waiting) "Waiting…" else status.displayText, modifier = Modifier.testTag("status"))
+                StatusDot(state.indicatorColorOf(profile.id))
+                Text(state.displayTextOf(profile.id, "Waiting…"), modifier = Modifier.testTag("status"))
                 Spacer(Modifier.weight(1f))
                 if (status.isUp && state.connectedAtMillis != null) {
                     ConnectedSince(state.connectedAtMillis)
                 }
             }
-            if (status == TunnelStatus.RECONNECTING) {
+            val standby = state.standbyOf(profile.id)
+            if (standby != null) {
+                Box(Modifier.testTag("standbyReason")) {
+                    Footnote("Standing by: $standby. The routes come back on their own once you leave that network.")
+                }
+            } else if (status == TunnelStatus.RECONNECTING) {
                 state.reconnectReason?.let { Footnote(it) }
             }
             (error ?: lastError)?.let {

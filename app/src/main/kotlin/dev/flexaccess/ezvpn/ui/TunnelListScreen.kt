@@ -22,6 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -111,11 +112,11 @@ private fun TunnelRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        StatusDot(if (waiting) TunnelStatus.CONNECTING.indicatorColor else status.indicatorColor)
+        StatusDot(state.indicatorColorOf(profile.id))
         Column(Modifier.weight(1f)) {
             Text(profile.name, style = MaterialTheme.typography.bodyLarge)
             Text(
-                if (waiting) stringResource(R.string.tunnel_list_waiting) else status.displayText,
+                state.displayTextOf(profile.id, stringResource(R.string.tunnel_list_waiting)),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("rowStatus:${profile.name}"),
@@ -126,6 +127,12 @@ private fun TunnelRow(
             checked = isOn,
             onCheckedChange = { on -> if (on) onConnect(profile.id) else onDisconnect() },
             enabled = status != TunnelStatus.DISCONNECTING,
+            // On, but standing by: match the status dot.
+            colors = if (state.standbyOf(profile.id) != null) {
+                SwitchDefaults.colors(checkedTrackColor = StandbyColor)
+            } else {
+                SwitchDefaults.colors()
+            },
             modifier = Modifier.testTag("switch:${profile.name}"),
         )
     }

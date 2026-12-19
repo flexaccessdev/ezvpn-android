@@ -21,6 +21,16 @@ class TunnelStateTest {
     }
 
     @Test
+    fun standbyShowsOnlyWhileUp() {
+        val reason = "split-tunnel route 10.0.0.0/8 overlaps current network 10.1.0.0/16 on wlan0"
+        val up = TunnelState(profileId = a, status = TunnelStatus.CONNECTED, standbyReason = reason)
+        assertEquals(reason, up.standbyOf(a))
+        assertEquals(null, up.standbyOf(b))
+        assertEquals(reason, up.copy(status = TunnelStatus.RECONNECTING).standbyOf(a))
+        assertEquals(null, up.copy(status = TunnelStatus.DISCONNECTING).standbyOf(a))
+    }
+
+    @Test
     fun queuedProfileIsWaiting() {
         val state = TunnelState(profileId = a, status = TunnelStatus.DISCONNECTING, pendingProfileId = b)
         assertTrue(state.isWaiting(b))

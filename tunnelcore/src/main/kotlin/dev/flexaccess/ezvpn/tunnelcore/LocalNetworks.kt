@@ -9,7 +9,7 @@ package dev.flexaccess.ezvpn.tunnelcore
  * stay pure so the logic is testable with fixtures.
  */
 data class LocalNetwork(
-    /** Interface name (e.g. "wlan0"), for the refusal message. */
+    /** Interface name (e.g. "wlan0"), for the standby reason. */
     val interfaceName: String,
     /** The on-link subnet, host bits zeroed. */
     val prefix: IpPrefix,
@@ -26,15 +26,17 @@ object LocalNetworks {
 
     /**
      * The first configured split-tunnel prefix that overlaps a network the
-     * device is currently on, rendered as a refusal message; null when clear.
+     * device is currently on, rendered as the standby reason; null when clear.
      * Malformed CIDRs are skipped here — the caller drops them from the
      * applied route set anyway. Routing the local subnet into the tunnel would
      * cut off on-link hosts, including the gateway carrying the tunnel's own
-     * underlay traffic, so the service refuses to start on a conflict (same
-     * policy as ezvpn-apple). Full-tunnel routes are exempt
-     * ([FULL_TUNNEL_MAX_PREFIX]).
+     * underlay traffic, so on a conflict the service stands by: the session
+     * stays up but its interface carries no routes (same policy and wording
+     * as the desktop client and ezvpn-apple). Full-tunnel routes are exempt
+     * ([FULL_TUNNEL_MAX_PREFIX]). The caller passes only the families the
+     * server assigned: a route of the other family is never applied.
      */
-    fun splitTunnelConflict(
+    fun standbyReason(
         routes: List<String>,
         routes6: List<String>,
         locals: List<LocalNetwork>,
@@ -43,7 +45,7 @@ object LocalNetworks {
             val prefix = IpPrefix.parse(cidr)?.takeIf { it.prefixLength > FULL_TUNNEL_MAX_PREFIX } ?: continue
             for (local in locals) {
                 if (prefix.overlaps(local.prefix)) {
-                    return "refusing to start: split-tunnel route $cidr overlaps " +
+                    return "split-tunnel route $cidr overlaps " +
                         "current network ${local.prefix} on ${local.interfaceName}"
                 }
             }

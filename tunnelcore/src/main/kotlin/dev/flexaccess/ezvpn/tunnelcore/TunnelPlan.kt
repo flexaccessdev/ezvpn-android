@@ -120,9 +120,11 @@ data class NetworkConfig(
  * around the tunnel). Android's VPN routing table holds only these routes, so
  * the device's on-link subnets would be captured too: those under a
  * full-tunnel route are the bypass set instead, which keeps the local network
- * off the tunnel as on the desktop and Apple clients. They are read once at
- * connect; a subnet change on the same network (DHCP, IPv6 renumbering) is
- * not followed.
+ * off the tunnel as on the desktop and Apple clients. The service re-plans on
+ * every network change and rebuilds the interface when the plan differs.
+ *
+ * On a split-tunnel overlap ([forNetworks]) the service applies [standby]
+ * instead: addresses and MTU only.
  */
 data class TunnelPlan(
     val mtu: Int,
@@ -156,6 +158,24 @@ data class TunnelPlan(
     /** The profile's own resolvers (what the forwarder sends matched names to). */
     private val profileDnsServers: List<String> = dnsServers,
 ) {
+    /**
+     * The plan while a split-tunnel route overlaps the local network: the
+     * session's addresses and MTU only, with no routes, no bypass and no DNS,
+     * so the local network works normally while the session stays up (as the
+     * Apple app and the desktop client stand by).
+     */
+    fun standby(): TunnelPlan = copy(
+        routes4 = emptyList(),
+        routes6 = emptyList(),
+        bypass4 = emptyList(),
+        bypass6 = emptyList(),
+        fullTunnel = false,
+        dnsServers = emptyList(),
+        dnsMatchDomains = emptyList(),
+        dnsProxyAddresses = emptyList(),
+        profileDnsServers = emptyList(),
+    )
+
     /** The applied state as the app's debug UI shows it. */
     fun runtimeInfo(): TunnelRuntimeInfo = TunnelRuntimeInfo(
         assignedIp = address4?.address,
@@ -171,6 +191,21 @@ data class TunnelPlan(
     )
 
     companion object {
+        /**
+         * The plan for the networks the device is on now, and the standby
+         * reason when a split-tunnel route of an assigned family overlaps one
+         * of them ([LocalNetworks.standbyReason]); the plan is then [standby].
+         */
+        fun forNetworks(net: NetworkConfig, profile: TunnelProfile, locals: List<LocalNetwork>): Pair<TunnelPlan, String?> {
+            val plan = from(net, profile, locals.map { it.prefix })
+            val reason = LocalNetworks.standbyReason(
+                if (net.assignedIp != null) profile.routes else emptyList(),
+                if (net.assignedIp6 != null) profile.routes6 else emptyList(),
+                locals,
+            ) ?: return plan to null
+            return plan.standby() to reason
+        }
+
         /**
          * Derive the plan from the handshake result and the profile. Routes
          * for a family the server did not

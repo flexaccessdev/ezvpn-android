@@ -31,6 +31,11 @@ data class TunnelState(
     val connectedAtMillis: Long? = null,
     /** Why the session is reconnecting; set while [TunnelStatus.RECONNECTING]. */
     val reconnectReason: String? = null,
+    /**
+     * Why the session stands by (a split-tunnel route overlaps a network the
+     * device is on); its interface then carries no routes. Set while up.
+     */
+    val standbyReason: String? = null,
     /** Why the last session ended (or failed to start); cleared on the next connect. */
     val lastError: String? = null,
     /** A profile queued to connect once the current session has stopped. */
@@ -40,4 +45,8 @@ data class TunnelState(
         if (profileId == id) status else TunnelStatus.DISCONNECTED
 
     fun isWaiting(id: UUID): Boolean = pendingProfileId == id
+
+    /** Why `id` stands by, while its session is up and standing by. */
+    fun standbyOf(id: UUID): String? =
+        standbyReason?.takeIf { profileId == id && status.isUp }
 }
