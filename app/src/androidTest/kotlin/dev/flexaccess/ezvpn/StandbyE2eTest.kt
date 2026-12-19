@@ -61,7 +61,7 @@ class StandbyE2eTest {
         assertEquals(listOf("$SITE_IP/32", "$wifi/32").sorted(), resumed.runtimeInfo.includedRoutes.sorted())
         assertTrue(HOME_TEXT in E2e.getSite(SITE_IP))
         assertTrue(HOME_TEXT in E2e.getSite(SITE_IP6))
-        val handshakes = E2e.serverLog(SITE).lines().count { "assigned IP:" in it }
+        val handshakes = handshakes()
 
         // Back on Wi-Fi: standby again, and off it the routes return without
         // a new handshake.
@@ -70,7 +70,7 @@ class StandbyE2eTest {
         E2e.setWifi(false)
         waitForStandby(null)
         assertTrue(HOME_TEXT in E2e.getSite(SITE_IP))
-        assertEquals("standby and resume made a new session", handshakes, E2e.serverLog(SITE).lines().count { "assigned IP:" in it })
+        assertEquals("standby and resume made a new session", handshakes, handshakes())
     }
 
     @Test
@@ -79,17 +79,26 @@ class StandbyE2eTest {
         val profile = E2e.addProfile(SITE, key, dnsServers = listOf(SITE_IP), dnsMatchDomains = listOf(DNS_ZONE))
         E2e.connectAndWait(profile.id)
         E2e.retry(30_000) { InetAddress.getByName("before-change.$DNS_ZONE") }
+        val handshakes = handshakes()
 
         // The forwarder's fallback resolvers were Wi-Fi's: off Wi-Fi the
-        // service connects afresh with cellular's, and both kinds of name
-        // resolve again.
+        // service connects afresh with cellular's (the server sees a new
+        // handshake), and both kinds of name resolve again. The emulator's
+        // two networks share a resolver (10.0.2.3), so no lookup tells their
+        // resolvers apart: the new handshake is the evidence.
         E2e.setWifi(false)
+        E2e.waitFor(E2e.RECONNECT_TIMEOUT, "a fresh connect for the new resolvers") {
+            runCatching { handshakes() }.getOrNull()?.takeIf { it > handshakes }
+        }
         E2e.waitForConnected(profile.id, E2e.RECONNECT_TIMEOUT)
         val name = "after-change.$DNS_ZONE"
         assertEquals(SITE_IP, E2e.retry(60_000) { InetAddress.getByName(name) }.hostAddress)
         val outside = "dns.google"
         assertTrue(E2e.retry(60_000) { InetAddress.getAllByName(outside).toList() }.isNotEmpty())
     }
+
+    /** How many sessions the site server has handed an address. */
+    private fun handshakes(): Int = E2e.serverLog(SITE).lines().count { "assigned IP:" in it }
 
     /** Waits for the session to be connected with `reason` as its standby reason (null: not standing by). */
     private fun waitForStandby(reason: String?): TunnelState =
