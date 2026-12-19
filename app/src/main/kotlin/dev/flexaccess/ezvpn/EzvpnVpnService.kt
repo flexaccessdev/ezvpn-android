@@ -430,7 +430,10 @@ class EzvpnVpnService : VpnService() {
      * DNS, standby reason; *Reconnecting…* unless it stood by) until the new
      * session lands, a few seconds later, and is not updated for the held
      * interface in between: that one is a stopgap, whose resolvers are the
-     * underlying network's and whose forwarder is stopped.
+     * underlying network's and whose forwarder is stopped. The detail screen
+     * keeps calling that readout "Active routes", and a session that stood
+     * by keeps showing *Standby* rather than *Reconnecting…*: the routes stay
+     * held off either way, which is what the status is there to tell.
      */
     private fun reconnectAfresh(session: Session, profile: TunnelProfile, authKey: String, reason: String) {
         Log.i(TAG, "reconnecting afresh: $reason")
