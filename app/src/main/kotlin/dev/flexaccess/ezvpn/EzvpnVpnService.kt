@@ -306,6 +306,9 @@ class EzvpnVpnService : VpnService() {
             return
         }
         manager.onConnected(profile.id, plan.runtimeInfo(), standby)
+        // A network change during the handshake of a reconnect afresh was
+        // skipped (no handle ran), and the watch reports nothing new for it.
+        scheduleRecheck(session, profile, authKey)
     }
 
     /**
@@ -358,14 +361,19 @@ class EzvpnVpnService : VpnService() {
         val net = session.net ?: return
         val cm = connectivity ?: return
         runCatching { EzvpnNative.networkChanged(session.handle) }
+        val (plan, standby) = TunnelPlan.forNetworks(net, profile, AndroidLocalNetworks.current(cm))
         if (DnsProxy.isEnabled(profile)) {
             val fallback = underlyingDnsServers(cm)
             if (fallback.isNotEmpty() && fallback != session.dnsFallback) {
+                // Hold the routes for the networks the device is on now: the
+                // old ones may capture the new network's resolvers (standby
+                // on an overlap), which the new connect needs.
+                session.plan = plan
+                session.standby = standby
                 reconnectAfresh(session, profile, authKey, "the underlying resolvers changed to $fallback")
                 return
             }
         }
-        val (plan, standby) = TunnelPlan.forNetworks(net, profile, AndroidLocalNetworks.current(cm))
         if (plan == session.plan && standby == session.standby) return
         val tun = establishInterface(session, profile, plan) ?: return
         try {
@@ -617,8 +625,9 @@ class EzvpnVpnService : VpnService() {
     /**
      * Watches the physical networks while the tunnel runs and reports every
      * change: a network appearing or going away, or one's link properties
-     * changing (a new subnet on the same Wi-Fi). Our own VPN network is not
-     * watched. The callbacks arrive on the system's connectivity thread;
+     * changing (a new subnet on the same Wi-Fi). Local-only networks (no
+     * Internet) count, as [AndroidLocalNetworks] counts them for the overlap
+     * check. Our own VPN network is not watched. The callbacks arrive on the system's connectivity thread;
      * [onChange] hands them to the worker. The registration's first burst
      * reports the networks already there, which re-plans to the same plan.
      */
@@ -636,7 +645,6 @@ class EzvpnVpnService : VpnService() {
 
         fun start() {
             val request = NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                 .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
