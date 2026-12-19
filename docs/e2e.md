@@ -116,8 +116,10 @@ route only the Wi-Fi address):
 through the control endpoint while connected, since nothing reaches it
 otherwise):
 - it stays on *Connecting…* instead of failing, a disconnect then ends the
-  retries at once without an error, and a connect after that comes up once
-  the server is back.
+  retries without an error (the native connect returns too, well before the
+  server is back), and a connect after that comes up once the server is back;
+- turning Wi-Fi off during the wait ends the connect and begins it again on
+  cellular, which is the one that comes up once the server is back.
 
 `ScreensE2eTest`, the screens (Compose test rule):
 - add a profile in the editor (the picked key shown by its public key ID,

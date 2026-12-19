@@ -30,6 +30,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /**
@@ -73,6 +74,8 @@ class EzvpnVpnService : VpnService() {
         var handle = 0L
         /** The cancel of the connect in flight (it retries while the server is unreachable), or 0. */
         var connectCancel = 0L
+        /** The underlying networks when that connect began (see [underlyingNetworks]). */
+        var connectNetworks: Set<String> = emptySet()
         var tun: ParcelFileDescriptor? = null
         /** What [tun] was established from. */
         var plan: TunnelPlan? = null
@@ -204,6 +207,16 @@ class EzvpnVpnService : VpnService() {
      * afresh, on the same session.
      */
     private fun beginConnect(session: Session, profile: TunnelProfile, authKey: String, cm: ConnectivityManager) {
+        // The connect waits for an unreachable server, and its endpoint takes
+        // the networks as they are now: a change meanwhile starts it again
+        // (see [recheck]), so the networks are watched from here on.
+        session.connectNetworks = underlyingNetworks(cm)
+        connectsBegun.incrementAndGet()
+        if (session.watch == null) {
+            session.watch = NetworkWatch(cm) {
+                post { scheduleRecheck(session, profile, authKey) }
+            }.also { it.start() }
+        }
         val relayToken = runCatching { manager.profileStore.relayAuthToken(profile.id) }.getOrNull()
 
         // Split DNS (match domains) needs the in-tunnel forwarder: give the core
@@ -235,15 +248,23 @@ class EzvpnVpnService : VpnService() {
         val cancel = EzvpnNative.connectCancelNew()
         session.connectCancel = cancel
         thread(name = "ezvpn-connect") {
+            connectsInFlight.incrementAndGet()
             val result = try {
                 runCatching { EzvpnNative.connect(configJson, cancel) }
             } finally {
+                connectsInFlight.decrementAndGet()
                 dnsSockets.forEach { runCatching { it.close() } }
             }
             val posted = post {
-                if (session.connectCancel == cancel) session.connectCancel = 0L
+                // Another connect replaced this one (see [restartConnect]).
+                val superseded = session.connectCancel != cancel
+                if (!superseded) session.connectCancel = 0L
                 EzvpnNative.connectCancelFree(cancel)
-                afterConnect(session, profile, authKey, result)
+                if (superseded) {
+                    result.onSuccess { EzvpnNative.stop(it) }
+                } else {
+                    afterConnect(session, profile, authKey, result)
+                }
             }
             if (!posted) {
                 // The service went away meanwhile: nobody else holds this
@@ -310,11 +331,6 @@ class EzvpnVpnService : VpnService() {
             return
         }
         Log.i(TAG, "tunnel running on fd ${tun.fd}")
-        if (session.watch == null) {
-            session.watch = NetworkWatch(cm) {
-                post { scheduleRecheck(session, profile, authKey) }
-            }.also { it.start() }
-        }
         session.reconnecting = false
         session.poll = try {
             worker.scheduleWithFixedDelay({ poll(session, profile, authKey) }, POLL_MILLIS, POLL_MILLIS, TimeUnit.MILLISECONDS)
@@ -369,14 +385,23 @@ class EzvpnVpnService : VpnService() {
      * exclusions) and move the session onto a new interface when the plan
      * differs. Under split DNS a change of the underlying resolvers connects
      * afresh instead, since the forwarder took its fallback resolvers at
-     * connect. Worker thread; skipped while no handle runs (a reconnect afresh
-     * plans anew when it lands).
+     * connect. While a connect still waits for the server, a change of the
+     * networks starts it again on them ([restartConnect]); the plan is made
+     * when it lands. Worker thread.
      */
     private fun recheck(session: Session, profile: TunnelProfile, authKey: String) {
         session.recheck = null
-        if (current !== session || session.handle == 0L) return
-        val net = session.net ?: return
+        if (current !== session) return
         val cm = connectivity ?: return
+        if (session.handle == 0L) {
+            // A connect still waiting for the server: its endpoint, and a held
+            // interface's resolvers, are the networks' from when it began.
+            if (session.connectCancel != 0L && underlyingNetworks(cm) != session.connectNetworks) {
+                restartConnect(session, profile, authKey, cm)
+            }
+            return
+        }
+        val net = session.net ?: return
         runCatching { EzvpnNative.networkChanged(session.handle) }
         val (plan, standby) = TunnelPlan.forNetworks(net, profile, AndroidLocalNetworks.current(cm))
         if (DnsProxy.isEnabled(profile)) {
@@ -410,6 +435,22 @@ class EzvpnVpnService : VpnService() {
         }
         session.standby = standby
         manager.onInterfaceChanged(plan.runtimeInfo(), standby)
+    }
+
+    /**
+     * The networks changed while a connect waited for the server: end it and
+     * connect again on the networks as they are now, holding an interface
+     * with their resolvers again for a reconnect afresh. Worker thread.
+     */
+    private fun restartConnect(session: Session, profile: TunnelProfile, authKey: String, cm: ConnectivityManager) {
+        Log.i(TAG, "the networks changed during the connect: connecting again")
+        EzvpnNative.connectCancel(session.connectCancel)
+        session.connectCancel = 0L
+        if (session.tun != null) {
+            reconnectAfresh(session, profile, authKey, "the networks changed during the connect")
+        } else {
+            beginConnect(session, profile, authKey, cm)
+        }
     }
 
     /** One look at the run loop's state. Worker thread. */
@@ -633,6 +674,21 @@ class EzvpnVpnService : VpnService() {
         }
 
     /**
+     * Each non-VPN network with its addresses and resolvers, to tell whether
+     * the networks changed since a connect began.
+     */
+    private fun underlyingNetworks(cm: ConnectivityManager): Set<String> {
+        @Suppress("DEPRECATION")
+        val networks = cm.allNetworks
+        return networks.mapNotNullTo(mutableSetOf()) { network ->
+            val caps = cm.getNetworkCapabilities(network) ?: return@mapNotNullTo null
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return@mapNotNullTo null
+            val link = cm.getLinkProperties(network) ?: return@mapNotNullTo null
+            "$network ${link.linkAddresses.map { "${it.address.hostAddress}/${it.prefixLength}" }.sorted()} ${link.dnsServers}"
+        }
+    }
+
+    /**
      * The network the device would use without us: the first non-VPN network
      * with Internet, Wi-Fi/Ethernet preferred over cellular.
      */
@@ -696,6 +752,12 @@ class EzvpnVpnService : VpnService() {
         private const val HOLD_PUBLISH_MILLIS = 2000L
         const val ACTION_CONNECT = "dev.flexaccess.ezvpn.CONNECT"
         const val EXTRA_PROFILE_ID = "profile_id"
+
+        /** Native connects not yet returned, for the e2e tests to see one end. */
+        val connectsInFlight = AtomicInteger()
+
+        /** Connects begun, for the e2e tests to see one start again. */
+        val connectsBegun = AtomicInteger()
 
         /** The live service, while one exists (it runs in the app's process). */
         @Volatile
