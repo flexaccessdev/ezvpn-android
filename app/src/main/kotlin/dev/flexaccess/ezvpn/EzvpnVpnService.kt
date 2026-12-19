@@ -256,8 +256,9 @@ class EzvpnVpnService : VpnService() {
             return
         }
         // The on-link subnets are read now, before this session's interface
-        // exists (a VPN network is skipped anyway); a network change after
-        // this disconnects.
+        // exists (a VPN network is skipped anyway). A new or lost network
+        // after this disconnects; a subnet change on the same network is not
+        // followed (see TunnelPlan).
         val locals = connectivity?.let { cm -> AndroidLocalNetworks.current(cm).map { it.prefix } }.orEmpty()
         val plan = TunnelPlan.from(net, profile, locals)
         plan.warnings.forEach { Log.w(TAG, it) }
@@ -413,8 +414,8 @@ class EzvpnVpnService : VpnService() {
         if (plan.address4 == null) builder.allowFamily(OsConstants.AF_INET)
         if (plan.address6 == null) builder.allowFamily(OsConstants.AF_INET6)
         // Full tunnel: the app's own sockets (the core's transport, including
-        // discovery and addresses learned mid-session, which the bypass set
-        // does not cover) stay on the underlying network. This also takes the
+        // discovery and addresses learned mid-session) stay on the underlying
+        // network, so the plan carries no underlay bypass. This also takes the
         // app's UI off the VPN, which has nothing to reach through it.
         if (plan.fullTunnel) builder.addDisallowedApplication(packageName)
         return builder

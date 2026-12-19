@@ -115,10 +115,14 @@ data class NetworkConfig(
  * match.
  *
  * Full tunnel (a `/0` or `/1` route, [LocalNetworks.FULL_TUNNEL_MAX_PREFIX],
- * experimental): Android's VPN routing table holds only these routes, so the
- * device's on-link subnets would be captured too. Those under a full-tunnel
- * route join the bypass set, which keeps the local network off the tunnel as
- * on the desktop and Apple clients.
+ * experimental): the service takes the app off the VPN, so the core's bypass
+ * set is dropped (it would only route other apps' traffic to those addresses
+ * around the tunnel). Android's VPN routing table holds only these routes, so
+ * the device's on-link subnets would be captured too: those under a
+ * full-tunnel route are the bypass set instead, which keeps the local network
+ * off the tunnel as on the desktop and Apple clients. They are read once at
+ * connect; a subnet change on the same network (DHCP, IPv6 renumbering) is
+ * not followed.
  */
 data class TunnelPlan(
     val mtu: Int,
@@ -127,7 +131,7 @@ data class TunnelPlan(
     /** Routes to `addRoute`, sorted and whole: the bypass set is excluded from them, not cut out. */
     val routes4: List<IpPrefix>,
     val routes6: List<IpPrefix>,
-    /** The bypass set, to `excludeRoute`: the core's underlay addresses, then (full tunnel) the local networks. */
+    /** The bypass set, to `excludeRoute`: the core's underlay addresses, or under full tunnel the local networks. */
     val bypass4: List<IpPrefix>,
     val bypass6: List<IpPrefix>,
     /**
@@ -186,18 +190,28 @@ data class TunnelPlan(
             fun localUnder(fullTunnel: List<IpPrefix>) =
                 localNetworks.filter { local -> fullTunnel.any { it.overlaps(local) } }
 
-            var address4: IpPrefix? = null
-            var routes4: List<IpPrefix> = emptyList()
-            var bypass4: List<IpPrefix> = emptyList()
             val assigned4 = net.assignedIp?.let { ip ->
                 val len = net.netmask?.let { IpPrefix.prefixLengthOfMask(it) } ?: 32
                 IpLiteral.parse(ip)?.let { IpPrefix.of(it, len) }
             }
+            val assigned6 = net.assignedIp6?.let { ip ->
+                IpLiteral.parse(ip)?.let { IpPrefix.of(it, net.prefixLen6 ?: 128) }
+            }
+            val fullTunnel = (assigned4 != null && fullTunnel4.isNotEmpty()) || (assigned6 != null && fullTunnel6.isNotEmpty())
+            // Under full tunnel the app is off the VPN, so its transport needs
+            // no bypass; the core's set would only send every other app's
+            // traffic to those (public) addresses around the tunnel.
+            fun coreBypass(excluded: List<String>, v4: Boolean) =
+                if (fullTunnel) emptyList() else excluded.mapNotNull { IpPrefix.parse(it) }.filter { it.isIpv4 == v4 }
+
+            var address4: IpPrefix? = null
+            var routes4: List<IpPrefix> = emptyList()
+            var bypass4: List<IpPrefix> = emptyList()
             if (assigned4 != null) {
                 address4 = IpPrefix.host(net.assignedIp!!)
                 val gateway = net.gateway?.let { IpPrefix.host(it) }
                 val included = RouteMath.interfaceRoutes(assigned4, gateway) + userRoutes4
-                bypass4 = (net.excludedRoutes.mapNotNull { IpPrefix.parse(it) }.filter { it.isIpv4 } + localUnder(fullTunnel4)).distinct()
+                bypass4 = (coreBypass(net.excludedRoutes, v4 = true) + localUnder(fullTunnel4)).distinct()
                 routes4 = included.toSortedSet().toList()
             } else if (profile.routes.isNotEmpty()) {
                 warnings += "ignoring ${profile.routes.size} IPv4 route(s): server assigned no IPv4 address"
@@ -206,14 +220,11 @@ data class TunnelPlan(
             var address6: IpPrefix? = null
             var routes6: List<IpPrefix> = emptyList()
             var bypass6: List<IpPrefix> = emptyList()
-            val assigned6 = net.assignedIp6?.let { ip ->
-                IpLiteral.parse(ip)?.let { IpPrefix.of(it, net.prefixLen6 ?: 128) }
-            }
             if (assigned6 != null) {
                 address6 = IpPrefix.host(net.assignedIp6!!)
                 val gateway6 = net.gateway6?.let { IpPrefix.host(it) }
                 val included = RouteMath.interfaceRoutes(assigned6, gateway6) + userRoutes6
-                bypass6 = (net.excludedRoutes6.mapNotNull { IpPrefix.parse(it) }.filter { !it.isIpv4 } + localUnder(fullTunnel6)).distinct()
+                bypass6 = (coreBypass(net.excludedRoutes6, v4 = false) + localUnder(fullTunnel6)).distinct()
                 routes6 = included.toSortedSet().toList()
             } else if (profile.routes6.isNotEmpty()) {
                 warnings += "ignoring ${profile.routes6.size} IPv6 route(s): server assigned no IPv6 address"
@@ -255,7 +266,7 @@ data class TunnelPlan(
                 routes6 = routes6,
                 bypass4 = bypass4,
                 bypass6 = bypass6,
-                fullTunnel = (address4 != null && fullTunnel4.isNotEmpty()) || (address6 != null && fullTunnel6.isNotEmpty()),
+                fullTunnel = fullTunnel,
                 dnsServers = dnsServers,
                 dnsMatchDomains = profile.dnsMatchDomains,
                 dnsProxyAddresses = dnsProxyAddresses,

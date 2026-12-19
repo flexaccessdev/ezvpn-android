@@ -119,8 +119,8 @@ fun TunnelDetailScreen(
                 }
                 Footnote(
                     "Bypass routes are server underlay/relay addresses carved out of the tunnel " +
-                        "routes so its own transport is never captured, plus the local networks " +
-                        "under a full tunnel.",
+                        "routes so its own transport is never captured. Under a full tunnel the app " +
+                        "itself is off the VPN instead, and they are the local networks.",
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = { showingConnPath = true }, modifier = Modifier.testTag("connPath")) {

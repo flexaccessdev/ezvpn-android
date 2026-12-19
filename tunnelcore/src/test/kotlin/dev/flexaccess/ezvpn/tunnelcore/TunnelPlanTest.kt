@@ -209,8 +209,9 @@ class TunnelPlanTest {
         assertTrue(plan.fullTunnel)
         assertEquals(IpPrefix.parse("0.0.0.0/0"), plan.routes4.first())
         assertEquals(IpPrefix.parse("::/0"), plan.routes6.first())
-        // The core's underlay bypass first, then the local network, per family.
-        assertEquals(listOf(IpPrefix.parse("10.9.9.9/32"), IpPrefix.parse("192.168.1.0/24")), plan.bypass4)
+        // The app is off the VPN, so the core's underlay bypass (10.9.9.9) is
+        // dropped: only the local networks stay off the tunnel.
+        assertEquals(listOf(IpPrefix.parse("192.168.1.0/24")), plan.bypass4)
         assertEquals(listOf(IpPrefix.parse("2001:db8:1::/64")), plan.bypass6)
         // A resolver on the LAN stays there, so it is not carried by the tunnel.
         val lanDns = full.copy(dnsServers = listOf("192.168.1.1"))
@@ -219,12 +220,14 @@ class TunnelPlanTest {
 
     @Test
     fun localNetworksOnlyLeaveAFullTunnelFamily() {
-        // IPv4 full tunnel, IPv6 split: only the IPv4 LAN is bypassed.
+        // IPv4 full tunnel, IPv6 split: only the IPv4 LAN is bypassed, and the
+        // core's set is dropped in both families (the app is off the VPN).
         val mixed = profile.copy(routes = listOf("0.0.0.0/1", "128.0.0.0/1"), routes6 = listOf("fd00::/8"))
         val locals = listOf("192.168.1.0/24", "fd00:1::/64").map { IpPrefix.parse(it)!! }
-        val plan = TunnelPlan.from(NetworkConfig.parse(dualStack)!!, mixed, locals)
+        val withBypass6 = NetworkConfig.parse(dualStack)!!.copy(excludedRoutes6 = listOf("fd00:1::5/128"))
+        val plan = TunnelPlan.from(withBypass6, mixed, locals)
         assertTrue(plan.fullTunnel)
-        assertEquals(listOf(IpPrefix.parse("10.9.9.9/32"), IpPrefix.parse("192.168.1.0/24")), plan.bypass4)
+        assertEquals(listOf(IpPrefix.parse("192.168.1.0/24")), plan.bypass4)
         assertTrue(plan.bypass6.isEmpty())
         // A split tunnel ignores the local networks (the overlap check refused any conflict).
         val split = TunnelPlan.from(NetworkConfig.parse(dualStack)!!, profile, locals)
