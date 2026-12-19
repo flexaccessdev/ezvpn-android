@@ -260,7 +260,11 @@ fun TunnelEditScreen(
             SectionTitle("Split tunnel")
             Field("IPv4 routes", form.routes, { form = form.copy(routes = it) }, tag = "routes", hint = "comma-separated CIDRs, optional", monospace = true)
             Field("IPv6 routes", form.routes6, { form = form.copy(routes6 = it) }, tag = "routes6", hint = "comma-separated CIDRs, optional", monospace = true)
-            Footnote("The server gateway is always routed automatically; add CIDRs here to route more.")
+            Footnote(
+                "The server gateway is always routed automatically; add CIDRs here to route more. " +
+                    "0.0.0.0/0 and ::/0 route all IPv4 or IPv6 traffic (full tunnel, experimental), " +
+                    "each only if the server assigns that address family; the local network stays off the tunnel.",
+            )
 
             SectionTitle("Split DNS (conditional forwarding)")
             Field("DNS servers", form.dnsServers, { form = form.copy(dnsServers = it) }, tag = "dnsServers", hint = "comma-separated IPs, optional", monospace = true)

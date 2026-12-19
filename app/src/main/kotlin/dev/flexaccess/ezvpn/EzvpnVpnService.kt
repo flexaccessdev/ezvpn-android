@@ -177,7 +177,8 @@ class EzvpnVpnService : VpnService() {
         // Refuse to start when a configured split-tunnel prefix overlaps the
         // network the device is on: routing the local subnet into the tunnel
         // would cut off on-link hosts, including the gateway carrying the
-        // tunnel's own underlay traffic.
+        // tunnel's own underlay traffic. Full-tunnel routes are exempt: the
+        // plan keeps the local networks off the tunnel instead.
         val cm = connectivity
         if (cm == null) {
             teardown(session, "The connectivity service is unavailable.")
@@ -254,7 +255,12 @@ class EzvpnVpnService : VpnService() {
             teardown(session, "Bad network config from the server: $result")
             return
         }
-        val plan = TunnelPlan.from(net, profile)
+        // The on-link subnets are read now, before this session's interface
+        // exists (a VPN network is skipped anyway). A new or lost network
+        // after this disconnects; a subnet change on the same network is not
+        // followed (see TunnelPlan).
+        val locals = connectivity?.let { cm -> AndroidLocalNetworks.current(cm).map { it.prefix } }.orEmpty()
+        val plan = TunnelPlan.from(net, profile, locals)
         plan.warnings.forEach { Log.w(TAG, it) }
         if (plan.remoteAddress == null) {
             teardown(session, "The server assigned no address.")
@@ -407,6 +413,11 @@ class EzvpnVpnService : VpnService() {
         // every app by default; we are a split tunnel, so let it bypass instead.
         if (plan.address4 == null) builder.allowFamily(OsConstants.AF_INET)
         if (plan.address6 == null) builder.allowFamily(OsConstants.AF_INET6)
+        // Full tunnel: the app's own sockets (the core's transport, including
+        // discovery and addresses learned mid-session) stay on the underlying
+        // network, so the plan carries no underlay bypass. This also takes the
+        // app's UI off the VPN, which has nothing to reach through it.
+        if (plan.fullTunnel) builder.addDisallowedApplication(packageName)
         return builder
     }
 

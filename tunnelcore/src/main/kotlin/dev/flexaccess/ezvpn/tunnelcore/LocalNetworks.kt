@@ -17,13 +17,22 @@ data class LocalNetwork(
 
 object LocalNetworks {
     /**
+     * Routes this short (`/0`, `/1`) are full tunnel: they overlap every
+     * network, so the check skips them and [TunnelPlan] keeps the local
+     * networks off the tunnel instead (same exemption as the desktop client
+     * and ezvpn-apple).
+     */
+    const val FULL_TUNNEL_MAX_PREFIX = 1
+
+    /**
      * The first configured split-tunnel prefix that overlaps a network the
      * device is currently on, rendered as a refusal message; null when clear.
      * Malformed CIDRs are skipped here — the caller drops them from the
      * applied route set anyway. Routing the local subnet into the tunnel would
      * cut off on-link hosts, including the gateway carrying the tunnel's own
      * underlay traffic, so the service refuses to start on a conflict (same
-     * policy as ezvpn-apple).
+     * policy as ezvpn-apple). Full-tunnel routes are exempt
+     * ([FULL_TUNNEL_MAX_PREFIX]).
      */
     fun splitTunnelConflict(
         routes: List<String>,
@@ -31,7 +40,7 @@ object LocalNetworks {
         locals: List<LocalNetwork>,
     ): String? {
         for (cidr in routes + routes6) {
-            val prefix = IpPrefix.parse(cidr) ?: continue
+            val prefix = IpPrefix.parse(cidr)?.takeIf { it.prefixLength > FULL_TUNNEL_MAX_PREFIX } ?: continue
             for (local in locals) {
                 if (prefix.overlaps(local.prefix)) {
                     return "refusing to start: split-tunnel route $cidr overlaps " +

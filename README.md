@@ -2,7 +2,7 @@
 
 A native Kotlin/Jetpack Compose client for Android that connects to an
 [`ezvpn`](https://github.com/flexaccessdev/ezvpn) server: dual-stack split
-tunnel, optional tunnel DNS with split-DNS match domains (implemented by an
+tunnel, experimental full tunnel, optional tunnel DNS with split-DNS match domains (implemented by an
 in-tunnel forwarder, since Android has no per-domain VPN DNS), underlay bypass,
 always-on support. The Rust core (`libezvpn.so`, built from the `ezvpn` repo)
 runs the data plane inside a `VpnService`; this repo is the app, the service,
