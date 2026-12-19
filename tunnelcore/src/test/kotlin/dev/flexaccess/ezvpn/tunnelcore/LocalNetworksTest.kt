@@ -25,9 +25,16 @@ class LocalNetworksTest {
     }
 
     @Test
-    fun refusesDefaultRoute() {
-        // Same policy as iOS: a full-tunnel default route captures the LAN too.
-        assertTrue(LocalNetworks.splitTunnelConflict(listOf("0.0.0.0/0"), emptyList(), listOf(wifi)) != null)
+    fun fullTunnelRoutesAreExempt() {
+        // The plan keeps the LAN off the tunnel instead of refusing.
+        assertNull(LocalNetworks.splitTunnelConflict(listOf("0.0.0.0/0"), listOf("::/0"), listOf(wifi, wifi6)))
+        assertNull(LocalNetworks.splitTunnelConflict(listOf("128.0.0.0/1"), listOf("::/1"), listOf(wifi, wifi6)))
+    }
+
+    @Test
+    fun fullTunnelDoesNotHideASpecificConflict() {
+        val msg = LocalNetworks.splitTunnelConflict(listOf("0.0.0.0/0", "192.0.0.0/2"), emptyList(), listOf(wifi))
+        assertTrue(msg!!.contains("192.0.0.0/2"))
     }
 
     @Test

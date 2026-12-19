@@ -119,7 +119,8 @@ fun TunnelDetailScreen(
                 }
                 Footnote(
                     "Bypass routes are server underlay/relay addresses carved out of the tunnel " +
-                        "routes so its own transport is never captured.",
+                        "routes so its own transport is never captured, plus the local networks " +
+                        "under a full tunnel.",
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = { showingConnPath = true }, modifier = Modifier.testTag("connPath")) {

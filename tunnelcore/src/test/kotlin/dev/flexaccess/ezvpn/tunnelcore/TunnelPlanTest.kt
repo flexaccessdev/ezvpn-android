@@ -202,6 +202,49 @@ class TunnelPlanTest {
     }
 
     @Test
+    fun fullTunnelKeepsTheLocalNetworksOff() {
+        val full = profile.copy(routes = listOf("0.0.0.0/0"), routes6 = listOf("::/0"))
+        val locals = listOf("192.168.1.0/24", "2001:db8:1::/64").map { IpPrefix.parse(it)!! }
+        val plan = TunnelPlan.from(NetworkConfig.parse(dualStack)!!, full, locals)
+        assertTrue(plan.fullTunnel)
+        assertEquals(IpPrefix.parse("0.0.0.0/0"), plan.routes4.first())
+        assertEquals(IpPrefix.parse("::/0"), plan.routes6.first())
+        // The core's underlay bypass first, then the local network, per family.
+        assertEquals(listOf(IpPrefix.parse("10.9.9.9/32"), IpPrefix.parse("192.168.1.0/24")), plan.bypass4)
+        assertEquals(listOf(IpPrefix.parse("2001:db8:1::/64")), plan.bypass6)
+        // A resolver on the LAN stays there, so it is not carried by the tunnel.
+        val lanDns = full.copy(dnsServers = listOf("192.168.1.1"))
+        assertTrue(TunnelPlan.from(NetworkConfig.parse(dualStack)!!, lanDns, locals).warnings.single().contains("192.168.1.1"))
+    }
+
+    @Test
+    fun localNetworksOnlyLeaveAFullTunnelFamily() {
+        // IPv4 full tunnel, IPv6 split: only the IPv4 LAN is bypassed.
+        val mixed = profile.copy(routes = listOf("0.0.0.0/1", "128.0.0.0/1"), routes6 = listOf("fd00::/8"))
+        val locals = listOf("192.168.1.0/24", "fd00:1::/64").map { IpPrefix.parse(it)!! }
+        val plan = TunnelPlan.from(NetworkConfig.parse(dualStack)!!, mixed, locals)
+        assertTrue(plan.fullTunnel)
+        assertEquals(listOf(IpPrefix.parse("10.9.9.9/32"), IpPrefix.parse("192.168.1.0/24")), plan.bypass4)
+        assertTrue(plan.bypass6.isEmpty())
+        // A split tunnel ignores the local networks (the overlap check refused any conflict).
+        val split = TunnelPlan.from(NetworkConfig.parse(dualStack)!!, profile, locals)
+        assertTrue(!split.fullTunnel)
+        assertEquals(listOf(IpPrefix.parse("10.9.9.9/32")), split.bypass4)
+    }
+
+    @Test
+    fun fullTunnelOnAnUnassignedFamilyIsNotApplied() {
+        val v4Only = NetworkConfig.parse(
+            """{"assigned_ip":"10.124.0.2","netmask":"255.255.255.255","gateway":"10.124.0.1",
+                "mtu":1280,"excluded_routes":[],"excluded_routes6":[]}""",
+        )!!
+        val plan = TunnelPlan.from(v4Only, profile.copy(routes6 = listOf("::/0")), listOf(IpPrefix.parse("2001:db8:1::/64")!!))
+        assertTrue(!plan.fullTunnel)
+        assertTrue(plan.bypass6.isEmpty())
+        assertTrue(plan.warnings.single().contains("ignoring 1 IPv6 route(s)"))
+    }
+
+    @Test
     fun planWithoutAnyGatewayHasNoRemote() {
         val net = NetworkConfig.parse("""{"mtu":1280,"excluded_routes":[],"excluded_routes6":[]}""")!!
         val plan = TunnelPlan.from(net, profile)
