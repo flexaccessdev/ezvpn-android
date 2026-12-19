@@ -65,7 +65,8 @@ object EzvpnNative {
      * Move the running loop onto the fd of a newly established interface (the
      * way to change routes on Android); the session carries on. The fd is
      * dup'ed before this returns, so the caller may then close it and the
-     * previous one. Throws when the loop is not running.
+     * previous one. Throws before [run]; once the loop has ended the fd is
+     * only dropped, and [state] reports the end.
      */
     @JvmStatic external fun swapTun(handle: Long, tunFd: Int)
 

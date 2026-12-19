@@ -425,6 +425,12 @@ class EzvpnVpnService : VpnService() {
      * settings), or the split-DNS forwarder's resolvers are: stop the handle
      * and connect again, keeping the interface (and so the routes) up until
      * the new one replaces it.
+     *
+     * By design the UI keeps the last connected session's readout (routes,
+     * DNS, standby reason; *Reconnecting…* unless it stood by) until the new
+     * session lands, a few seconds later, and is not updated for the held
+     * interface in between: that one is a stopgap, whose resolvers are the
+     * underlying network's and whose forwarder is stopped.
      */
     private fun reconnectAfresh(session: Session, profile: TunnelProfile, authKey: String, reason: String) {
         Log.i(TAG, "reconnecting afresh: $reason")
