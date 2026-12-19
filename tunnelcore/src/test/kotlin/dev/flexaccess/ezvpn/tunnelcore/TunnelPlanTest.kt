@@ -229,7 +229,7 @@ class TunnelPlanTest {
         assertTrue(plan.fullTunnel)
         assertEquals(listOf(IpPrefix.parse("192.168.1.0/24")), plan.bypass4)
         assertTrue(plan.bypass6.isEmpty())
-        // A split tunnel ignores the local networks (the overlap check refused any conflict).
+        // A split tunnel ignores the local networks (an overlap stands by instead).
         val split = TunnelPlan.from(NetworkConfig.parse(dualStack)!!, profile, locals)
         assertTrue(!split.fullTunnel)
         assertEquals(listOf(IpPrefix.parse("10.9.9.9/32")), split.bypass4)
@@ -245,6 +245,46 @@ class TunnelPlanTest {
         assertTrue(!plan.fullTunnel)
         assertTrue(plan.bypass6.isEmpty())
         assertTrue(plan.warnings.single().contains("ignoring 1 IPv6 route(s)"))
+    }
+
+    @Test
+    fun overlapStandsByWithAddressesOnly() {
+        val split = profile.copy(dnsMatchDomains = listOf("corp.example"))
+        val wifi = LocalNetwork("wlan0", IpPrefix.parse("10.1.0.0/16")!!)
+        val (plan, reason) = TunnelPlan.forNetworks(NetworkConfig.parse(dualStack)!!, split, listOf(wifi))
+        assertEquals("split-tunnel route 10.0.0.0/8 overlaps current network 10.1.0.0/16 on wlan0", reason)
+        // The session's addresses and MTU stay; nothing is routed, bypassed or resolved.
+        assertEquals(IpPrefix.parse("10.124.0.2/32"), plan.address4)
+        assertEquals(IpPrefix.parse("fd7a::2/128"), plan.address6)
+        assertEquals(1280, plan.mtu)
+        assertTrue(plan.routes4.isEmpty() && plan.routes6.isEmpty())
+        assertTrue(plan.bypass4.isEmpty() && plan.bypass6.isEmpty())
+        assertTrue(plan.dnsServers.isEmpty() && plan.dnsProxyAddresses.isEmpty())
+        assertTrue(!plan.fullTunnel)
+        assertEquals("10.124.0.1", plan.remoteAddress)
+        val info = plan.runtimeInfo()
+        assertTrue(info.includedRoutes.isEmpty() && info.dnsServers.isEmpty())
+    }
+
+    @Test
+    fun noOverlapAppliesTheFullPlan() {
+        val wifi = LocalNetwork("wlan0", IpPrefix.parse("192.168.1.0/24")!!)
+        val net = NetworkConfig.parse(dualStack)!!
+        val (plan, reason) = TunnelPlan.forNetworks(net, profile, listOf(wifi))
+        assertNull(reason)
+        assertEquals(TunnelPlan.from(net, profile, listOf(wifi.prefix)), plan)
+    }
+
+    @Test
+    fun overlapOnlyCountsAssignedFamilies() {
+        // An IPv6 route over the LAN cannot be applied on an IPv4-only session.
+        val v4Only = NetworkConfig.parse(
+            """{"assigned_ip":"10.124.0.2","netmask":"255.255.255.255","gateway":"10.124.0.1",
+                "mtu":1280,"excluded_routes":[],"excluded_routes6":[]}""",
+        )!!
+        val wifi6 = LocalNetwork("wlan0", IpPrefix.parse("fd00:1::/64")!!)
+        assertNull(TunnelPlan.forNetworks(v4Only, profile, listOf(wifi6)).second)
+        assertNotNull(TunnelPlan.forNetworks(NetworkConfig.parse(dualStack)!!, profile, listOf(wifi6)).second)
     }
 
     @Test

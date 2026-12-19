@@ -101,6 +101,17 @@ a plain `./gradlew connectedAndroidTest` passes without servers.
 - a disconnect while reconnecting ends the session cleanly, and a fresh
   connect works once the server is back.
 
+`StandbyE2eTest`, network changes (it turns the emulator's Wi-Fi off and on
+with `cmd wifi`; cellular stays up, on the same `/24` as Wi-Fi, so the tests
+route only the Wi-Fi address):
+- a route that overlaps the Wi-Fi network starts the session on standby: up,
+  with its addresses, but nothing routed and the site out of reach; off Wi-Fi
+  the routes come back with the same address and start time, back on Wi-Fi it
+  stands by again, and resuming once more makes no new handshake on the
+  server;
+- with split DNS, leaving Wi-Fi brings cellular's resolvers: the service
+  connects afresh, and names in and outside the match domain resolve.
+
 `ScreensE2eTest`, the screens (Compose test rule):
 - add a profile in the editor (the picked key shown by its public key ID,
   a malformed server key fingerprint refused on save), connect from its

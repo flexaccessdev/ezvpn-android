@@ -110,6 +110,7 @@ object E2e {
         key: AuthKeyStore.Key,
         dnsServers: List<String> = emptyList(),
         dnsMatchDomains: List<String> = emptyList(),
+        routes: List<String> = emptyList(),
         name: String = server,
         serverFingerprint: String = if (server == SITE) siteFingerprint else lockedFingerprint,
     ): TunnelProfile {
@@ -120,8 +121,32 @@ object E2e {
             authKeyId = key.id,
             dnsServers = dnsServers,
             dnsMatchDomains = dnsMatchDomains,
+            routes = routes,
         )
         return manager.add(profile, key.secret, null)
+    }
+
+    // --- The device's networks --------------------------------------------
+
+    /**
+     * The emulator's Wi-Fi IPv4 address. Its cellular network is on the same
+     * /24 (`10.0.2.15` on eth0), so a host route to this address overlaps the
+     * Wi-Fi network only: what the standby tests route.
+     */
+    fun wifiAddress(): String =
+        Regex("inet (\\d+\\.\\d+\\.\\d+\\.\\d+)/").find(shell("ip -o -4 addr show wlan0"))?.groupValues?.get(1)
+            ?: error("wlan0 has no IPv4 address: is Wi-Fi on?")
+
+    /**
+     * Turn Wi-Fi on or off and wait until the device has, or no longer has, a
+     * Wi-Fi IPv4 address. Cellular stays up throughout.
+     */
+    fun setWifi(on: Boolean) {
+        shell("cmd wifi set-wifi-enabled ${if (on) "enabled" else "disabled"}")
+        waitFor(60_000, "Wi-Fi to turn ${if (on) "on" else "off"}") {
+            val up = "inet " in shell("ip -o -4 addr show wlan0")
+            true.takeIf { up == on }
+        }
     }
 
     // --- The session ------------------------------------------------------

@@ -25,7 +25,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import dev.flexaccess.ezvpn.TunnelState
 import dev.flexaccess.ezvpn.TunnelStatus
+import java.util.UUID
 
 val TunnelStatus.displayText: String
     get() = when (this) {
@@ -39,9 +41,26 @@ val TunnelStatus.displayText: String
 val TunnelStatus.indicatorColor: Color
     get() = when (this) {
         TunnelStatus.CONNECTED -> Color(0xFF2E7D32)
-        TunnelStatus.CONNECTING, TunnelStatus.RECONNECTING, TunnelStatus.DISCONNECTING -> Color(0xFFF9A825)
+        TunnelStatus.CONNECTING, TunnelStatus.RECONNECTING, TunnelStatus.DISCONNECTING -> Color(0xFFEF6C00)
         TunnelStatus.DISCONNECTED -> Color(0xFF9E9E9E)
     }
+
+/** On, but standing by: yellow, apart from the orange of a (re)connect. */
+val StandbyColor = Color(0xFFFBC02D)
+
+/** The status dot for profile `id`: standby and a queued connect override the status. */
+fun TunnelState.indicatorColorOf(id: UUID): Color = when {
+    isWaiting(id) -> TunnelStatus.CONNECTING.indicatorColor
+    standbyOf(id) != null -> StandbyColor
+    else -> statusOf(id).indicatorColor
+}
+
+/** The status line for profile `id`, with `waiting` for a queued connect. */
+fun TunnelState.displayTextOf(id: UUID, waiting: String): String = when {
+    isWaiting(id) -> waiting
+    standbyOf(id) != null -> "Standby"
+    else -> statusOf(id).displayText
+}
 
 @Composable
 fun StatusDot(color: Color, size: Int = 10) {
