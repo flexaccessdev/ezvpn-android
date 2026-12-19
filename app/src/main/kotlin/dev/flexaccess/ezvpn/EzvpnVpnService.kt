@@ -71,6 +71,8 @@ import kotlin.concurrent.thread
 class EzvpnVpnService : VpnService() {
     private class Session(val profileId: UUID) {
         var handle = 0L
+        /** The cancel of the connect in flight (it retries while the server is unreachable), or 0. */
+        var connectCancel = 0L
         var tun: ParcelFileDescriptor? = null
         /** What [tun] was established from. */
         var plan: TunnelPlan? = null
@@ -227,14 +229,29 @@ class EzvpnVpnService : VpnService() {
         session.dnsFallback = dnsProxy?.fallbackServers.orEmpty()
 
         val configJson = TunnelConfigJson.build(profile, authKey, relayToken, dnsProxy)
+        // The connect retries while the server is unreachable; a teardown
+        // ends it through this cancel. It is freed on the worker, after the
+        // connect returned, so never while a teardown may be cancelling it.
+        val cancel = EzvpnNative.connectCancelNew()
+        session.connectCancel = cancel
         thread(name = "ezvpn-connect") {
             val result = try {
-                runCatching { EzvpnNative.connect(configJson) }
+                runCatching { EzvpnNative.connect(configJson, cancel) }
             } finally {
                 dnsSockets.forEach { runCatching { it.close() } }
             }
-            // The service went away meanwhile: nobody else holds this handle.
-            if (!post { afterConnect(session, profile, authKey, result) }) result.onSuccess { EzvpnNative.stop(it) }
+            val posted = post {
+                if (session.connectCancel == cancel) session.connectCancel = 0L
+                EzvpnNative.connectCancelFree(cancel)
+                afterConnect(session, profile, authKey, result)
+            }
+            if (!posted) {
+                // The service went away meanwhile: nobody else holds this
+                // handle, and the cancel is ours once the worker's last
+                // teardown is done with it.
+                result.onSuccess { EzvpnNative.stop(it) }
+                if (worker.awaitTermination(10, TimeUnit.SECONDS)) EzvpnNative.connectCancelFree(cancel)
+            }
         }
     }
 
@@ -553,6 +570,7 @@ class EzvpnVpnService : VpnService() {
         session.recheck = null
         session.watch?.stop()
         session.watch = null
+        if (session.connectCancel != 0L) EzvpnNative.connectCancel(session.connectCancel)
         if (session.handle != 0L) {
             manager.onDisconnecting()
             EzvpnNative.stop(session.handle)
