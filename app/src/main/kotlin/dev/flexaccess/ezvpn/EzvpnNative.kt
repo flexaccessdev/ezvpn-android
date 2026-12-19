@@ -52,8 +52,23 @@ object EzvpnNative {
      */
     @JvmStatic external fun clientPublicKeyId(secret: String): String
 
-    /** Connect and handshake; returns the handle. Blocks for seconds: off the main thread. */
-    @JvmStatic external fun connect(configJson: String): Long
+    /**
+     * Connect and handshake; returns the handle. A server that is down or not
+     * up yet is retried with backoff, so this blocks until it connects, fails
+     * for good (throws), or [connectCancel] ends it (throws "Connect
+     * cancelled"): off the main thread. [cancel] is from [connectCancelNew],
+     * or 0 for none.
+     */
+    @JvmStatic external fun connect(configJson: String, cancel: Long): Long
+
+    /** A cancel for [connect]. Free it with [connectCancelFree] once that connect has returned. */
+    @JvmStatic external fun connectCancelNew(): Long
+
+    /** Ends the [connect] given [cancel]. Any thread, more than once; 0 is a no-op. */
+    @JvmStatic external fun connectCancel(cancel: Long)
+
+    /** Frees [cancel], once its [connect] has returned and no [connectCancel] on it runs. 0 is a no-op. */
+    @JvmStatic external fun connectCancelFree(cancel: Long)
 
     /** The network-config JSON the handle's connect returned. */
     @JvmStatic external fun networkConfig(handle: Long): String

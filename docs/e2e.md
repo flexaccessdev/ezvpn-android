@@ -112,6 +112,19 @@ route only the Wi-Fi address):
 - with split DNS, leaving Wi-Fi brings cellular's resolvers: the service
   connects afresh, and names in and outside the match domain resolve.
 
+`FirstConnectE2eTest`, a first connect to a server that is down (paused
+through the control endpoint while connected, since nothing reaches it
+otherwise):
+- it stays on *Connecting…* instead of failing, a disconnect then ends the
+  retries without an error (the native connect returns too, well before the
+  server is back), and a connect after that comes up once the server is back;
+- turning Wi-Fi off during the wait ends the connect and begins it again on
+  cellular, which is the one that comes up once the server is back.
+- `StandbyE2eTest` also covers a connect afresh waiting for a down server:
+  each Wi-Fi change during the wait holds the interface again, planned for
+  the new networks (no route to the Wi-Fi address on Wi-Fi, the full routes
+  off it), and the session comes up on standby once the server is back.
+
 `ScreensE2eTest`, the screens (Compose test rule):
 - add a profile in the editor (the picked key shown by its public key ID,
   a malformed server key fingerprint refused on save), connect from its

@@ -98,6 +98,83 @@ class StandbyE2eTest {
     }
 
     /** How many sessions the site server has handed an address. */
+    /**
+     * A connect afresh holds an interface while it waits for a server that is
+     * down, and a network change meanwhile starts it again: the held routes
+     * are planned anew for the networks the device is on then (standby on
+     * Wi-Fi, the full routes off it), from the last session's addresses.
+     */
+    @Test
+    fun aNetworkChangeDuringAConnectAfreshReplansTheHeldInterface() {
+        val key = E2e.reset()
+        val wifi = E2e.wifiAddress()
+        val profile = E2e.addProfile(
+            SITE,
+            key,
+            routes = listOf("$wifi/32"),
+            dnsServers = listOf(SITE_IP),
+            dnsMatchDomains = listOf(DNS_ZONE),
+        )
+        // Off Wi-Fi the site is routed, so the control endpoint can pause it.
+        E2e.setWifi(false)
+        E2e.connectAndWait(profile.id)
+        E2e.control("POST", "/$SITE/pause/$PAUSE_SECONDS")
+        E2e.waitFor(30_000, "the session to be lost") {
+            E2e.manager.state.value.takeIf { it.status == TunnelStatus.RECONNECTING }
+        }
+
+        // On Wi-Fi its resolvers differ: a connect afresh holds the interface
+        // on standby and waits for the server.
+        E2e.setWifi(true)
+        waitForPendingConnect()
+        waitForHeldRoute(wifi, routed = false)
+
+        // Off Wi-Fi during that wait: held again, with the full routes.
+        var begun = EzvpnVpnService.connectsBegun.get()
+        E2e.setWifi(false)
+        waitForConnectBegun(begun)
+        waitForPendingConnect()
+        waitForHeldRoute(wifi, routed = true)
+
+        // And back on Wi-Fi, on standby again.
+        begun = EzvpnVpnService.connectsBegun.get()
+        E2e.setWifi(true)
+        waitForConnectBegun(begun)
+        waitForPendingConnect()
+        waitForHeldRoute(wifi, routed = false)
+
+        // The server back: the session comes up on standby, on Wi-Fi.
+        E2e.waitFor(PAUSE_SECONDS * 1_000 + E2e.RECONNECT_TIMEOUT, "the session on standby") {
+            E2e.manager.state.value.takeIf { it.status == TunnelStatus.CONNECTED && it.standbyReason != null }
+        }
+    }
+
+    private fun waitForConnectBegun(before: Int) =
+        E2e.waitFor(30_000, "the connect to begin again") {
+            true.takeIf { EzvpnVpnService.connectsBegun.get() > before }
+        }
+
+    private fun waitForPendingConnect() =
+        E2e.waitFor(30_000, "a connect waiting for the server") {
+            true.takeIf {
+                EzvpnVpnService.connectsInFlight.get() == 1 &&
+                    E2e.manager.state.value.status == TunnelStatus.RECONNECTING
+            }
+        }
+
+    /**
+     * Waits for the held VPN interface, up with the session's address, to
+     * route, or not route, a host route to [address]: no interface at all is
+     * not a route kept off it.
+     */
+    private fun waitForHeldRoute(address: String, routed: Boolean) =
+        E2e.waitFor(15_000, "$address ${if (routed) "routed into" else "kept off"} the held interface") {
+            val assigned = E2e.manager.state.value.runtimeInfo?.assignedIp ?: return@waitFor null
+            val held = E2e.shell("ip -o -4 addr show").lines().any { " tun" in it && "inet $assigned/" in it }
+            val tunRoutes = E2e.shell("ip route show table all").lines().filter { " dev tun" in it }
+            true.takeIf { held && tunRoutes.any { it.startsWith("$address ") } == routed }
+        }
+
     private fun handshakes(): Int = E2e.serverLog(SITE).lines().count { "assigned IP:" in it }
 
     /** Waits for the session to be connected with `reason` as its standby reason (null: not standing by). */
@@ -105,4 +182,9 @@ class StandbyE2eTest {
         E2e.waitFor(60_000, if (reason == null) "the routes to come back" else "standby") {
             E2e.manager.state.value.takeIf { it.status == TunnelStatus.CONNECTED && it.standbyReason == reason }
         }
+
+    private companion object {
+        /** Long enough for three Wi-Fi changes while the connect waits. */
+        const val PAUSE_SECONDS = 120L
+    }
 }
