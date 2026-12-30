@@ -72,9 +72,9 @@ CI (`.github/workflows/ci.yml`, run by hand) checks the core pin, runs the tests
 the instrumented-test APK, and uploads the debug APK of each run as the
 `app-debug` workflow artifact. The manual release workflow
 (`.github/workflows/release.yml`) tags `v<ezvpn.versionName>` and publishes the
-unsigned release APK. While the app is alpha every release is a GitHub
-**prerelease**, whatever branch it is run from, titled `Alpha Android v<version>`
-on `main` and `Alpha (branch) Android v<version>` elsewhere.
+unsigned release APK; it runs no tests, so run them first. While the app is
+alpha every release is a GitHub **prerelease**, whatever branch it is run from,
+titled `Alpha Android v<version>` on `main` and `Alpha (branch) Android v<version>` elsewhere.
 
 ### Release APK
 
