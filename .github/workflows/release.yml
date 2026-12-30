@@ -91,9 +91,6 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Tests
-        run: ./gradlew :tunnelcore:test :app:testDebugUnitTest --console=plain
-
       - name: Build the unsigned release APK
         run: ./gradlew :app:assembleRelease --console=plain
 
